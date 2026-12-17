@@ -13,6 +13,10 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -21,11 +25,72 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: mkdir -p artifacts logs
       - run: python scripts/fetch_upstream.py
-      - run: python scripts/extract_pokemon.py
+      - run: python scripts/extract_pokemon_corrected.py
       - run: python scripts/validate_data.py
+      - run: python scripts/extract_encounters.py
+      - run: python scripts/validate_encounters.py
+      - run: python scripts/extract_locations.py
+      - run: python scripts/validate_locations.py
+      - name: Install the toolchain (packages used by the upstream CI)
+        run: |
+          { sudo apt-get update && sudo apt-get install -y --no-install-recommends binutils-arm-none-eabi gcc-arm-none-eabi libnewlib-arm-none-eabi libpng-dev; } 2>&1 | tee logs/toolchain.log
+      - name: make tools
+        working-directory: .upstream
+        env:
+          GAME_VERSION: EMERALD
+          GAME_REVISION: '0'
+          GAME_LANGUAGE: ENGLISH
+          COMPARE: '0'
+        run: make -j"$(nproc)" -f make_tools.mk 2>&1 | tee ../logs/make_tools.log
+      - name: make generated
+        working-directory: .upstream
+        env:
+          GAME_VERSION: EMERALD
+          GAME_REVISION: '0'
+          GAME_LANGUAGE: ENGLISH
+          COMPARE: '0'
+        run: |
+          { make -j"$(nproc)" MAP_VERSION=emerald generated && make -j"$(nproc)" NODEP=1 src/data/pokemon/teachable_learnsets.h; } 2>&1 | tee ../logs/make_generated.log
+      - name: Regenerate the Pokedex with the creator's gen_docs.py
+        working-directory: .upstream
+        run: |
+          python3 tools/sfr/se/gen_docs.py 2>&1 | tee ../logs/gen_docs.log
+          cp docs/se/pokedex.html ../artifacts/pokedex_regenerated.html
+      - name: Verify the regenerated page names the pinned commit
+        run: |
+          pin=$(sed -n 's/^commit=//p' upstream.lock)
+          grep -q "Build ${pin:0:10}" artifacts/pokedex_regenerated.html
+      - run: python scripts/extract_official_pokedex.py
+      - name: Mark the database eligible (build identifier verified)
+        run: echo '{"eligible_for_deployment": true, "source": "regenerated from the pinned commit with gen_docs.py", "build_verified": true}' > public/data/official_pokedex_status.json
+      - run: python scripts/crossref_official.py
+      - run: python scripts/build_site_data.py
       - if: always()
-        run: cat DATA_COVERAGE.md >> "$GITHUB_STEP_SUMMARY" || true
+        run: |
+          cat DATA_COVERAGE.md >> "$GITHUB_STEP_SUMMARY" || true
+          cat ENCOUNTER_REPORT.md >> "$GITHUB_STEP_SUMMARY" || true
+          cat LOCATION_REPORT.md >> "$GITHUB_STEP_SUMMARY" || true
+          cat OFFICIAL_REPORT.md >> "$GITHUB_STEP_SUMMARY" || true
+          cat SITE_DATA_REPORT.md >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Upload logs and reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deploy-diagnostics
+          if-no-files-found: warn
+          path: |
+            logs/
+            DATA_COVERAGE.md
+            ENCOUNTER_REPORT.md
+            LOCATION_REPORT.md
+            OFFICIAL_REPORT.md
+            SITE_DATA_REPORT.md
+      - name: Keep the raw datasets out of the website bundle
+        run: |
+          mkdir -p raw
+          mv public/data/official_pokedex.json public/data/encounters.json public/data/locations.json public/data/map_regions.json raw/
       - run: npm install
       - run: npm run build
       - run: cp dist/index.html dist/404.html
