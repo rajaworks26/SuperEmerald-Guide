@@ -9,11 +9,17 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Create report folders
+        run: mkdir -p artifacts logs
       - run: python scripts/fetch_upstream.py
       - run: python scripts/extract_pokemon.py
       - run: python scripts/validate_data.py
@@ -25,13 +31,136 @@ jobs:
         run: python scripts/extract_locations.py
       - if: always()
         run: python scripts/validate_locations.py
-      - if: always()
+      - name: Preserve the originally published Pokedex
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/published/docs/se"
+          cp .upstream/docs/se/pokedex.html artifacts/pokedex_published.html
+          cp .upstream/docs/se/pokedex.html "$RUNNER_TEMP/published/docs/se/pokedex.html"
+          python scripts/extract_official_pokedex.py "$RUNNER_TEMP/published"
+          mv public/data/official_pokedex.json public/data/official_pokedex_published.json
+          mv public/data/official_pokedex_meta.json public/data/official_pokedex_published_meta.json
+      - name: Install the toolchain (packages used by the upstream CI)
+        id: toolchain
+        if: always()
+        run: |
+          { sudo apt-get update && sudo apt-get install -y --no-install-recommends binutils-arm-none-eabi gcc-arm-none-eabi libnewlib-arm-none-eabi libpng-dev; } 2>&1 | tee logs/toolchain.log
+          arm-none-eabi-cpp --version 2>&1 | head -n 1 | tee -a logs/toolchain.log
+      - name: make tools (the Makefile's own tool build, make -f make_tools.mk)
+        id: make_tools
+        if: always() && steps.toolchain.outcome == 'success'
+        continue-on-error: true
+        working-directory: .upstream
+        env:
+          GAME_VERSION: EMERALD
+          GAME_REVISION: '0'
+          GAME_LANGUAGE: ENGLISH
+          COMPARE: '0'
+        run: make -j"$(nproc)" -f make_tools.mk 2>&1 | tee ../logs/make_tools.log
+      - name: make generated (plus teachable_learnsets.h, which the Makefile builds as a prerequisite of pokemon.o)
+        id: make_generated
+        if: always() && steps.make_tools.outcome == 'success'
+        continue-on-error: true
+        working-directory: .upstream
+        env:
+          GAME_VERSION: EMERALD
+          GAME_REVISION: '0'
+          GAME_LANGUAGE: ENGLISH
+          COMPARE: '0'
+        run: |
+          { make -j"$(nproc)" MAP_VERSION=emerald generated && make -j"$(nproc)" NODEP=1 src/data/pokemon/teachable_learnsets.h; } 2>&1 | tee ../logs/make_generated.log
+      - name: Regenerate the Pokedex with the creator's tools/sfr/se/gen_docs.py
+        id: regen
+        if: always() && steps.make_generated.outcome == 'success'
+        continue-on-error: true
+        working-directory: .upstream
+        run: |
+          python3 tools/sfr/se/gen_docs.py 2>&1 | tee ../logs/gen_docs.log
+          cp docs/se/pokedex.html ../artifacts/pokedex_regenerated.html
+      - name: Verify the regenerated page names the pinned commit
+        id: verify
+        if: always() && steps.regen.outcome == 'success'
+        continue-on-error: true
+        run: |
+          pin=$(sed -n 's/^commit=//p' upstream.lock)
+          echo "pinned ${pin:0:10}"
+          grep -o 'Build [0-9a-f]\{7,40\}' artifacts/pokedex_regenerated.html | head -n 1
+          grep -q "Build ${pin:0:10}" artifacts/pokedex_regenerated.html
+      - name: Extract the regenerated database
+        if: always() && steps.verify.outcome == 'success'
         run: python scripts/extract_official_pokedex.py
+      - name: Fall back to the published copy (diagnostic only, run is failed below)
+        if: always() && steps.verify.outcome != 'success'
+        run: python scripts/extract_official_pokedex.py "$RUNNER_TEMP/published"
+      - name: Record deployment eligibility of the database
+        if: always()
+        run: |
+          if [ "${{ steps.verify.outcome }}" = "success" ]; then
+            echo '{"eligible_for_deployment": true, "source": "regenerated from the pinned commit with gen_docs.py", "build_verified": true}' > public/data/official_pokedex_status.json
+          else
+            echo '{"eligible_for_deployment": false, "source": "published copy, diagnostic comparison only", "build_verified": false}' > public/data/official_pokedex_status.json
+          fi
       - if: always()
         run: python scripts/crossref_official.py
       - if: always()
+        run: python scripts/compare_official_versions.py
+      - if: always()
+        run: python scripts/recheck_official.py
+      - name: Write the generation report
+        if: always()
         run: |
+          {
+            echo '# Generation Report'
+            echo
+            echo "- Toolchain installation: ${{ steps.toolchain.outcome }}"
+            echo "- make tools: ${{ steps.make_tools.outcome }}"
+            echo "- make generated: ${{ steps.make_generated.outcome }}"
+            echo "- gen_docs.py: ${{ steps.regen.outcome }}"
+            echo "- Build identifier verification: ${{ steps.verify.outcome }}"
+            echo "- Pinned commit: $(sed -n 's/^commit=//p' upstream.lock)"
+            echo "- Regenerated page build identifier: $(grep -o 'Build [0-9a-f]\{7,40\}' artifacts/pokedex_regenerated.html 2>/dev/null | head -n 1)"
+            for f in toolchain make_tools make_generated gen_docs; do
+              if [ -f "logs/$f.log" ]; then
+                echo
+                echo "## logs/$f.log (last 40 lines)"
+                echo '```'
+                tail -n 40 "logs/$f.log"
+                echo '```'
+              fi
+            done
+          } > GENERATION_REPORT.md
+      - name: Upload diagnostic reports and artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pokedex-diagnostics
+          if-no-files-found: warn
+          path: |
+            artifacts/
+            logs/
+            GENERATION_REPORT.md
+            DATA_COVERAGE.md
+            ENCOUNTER_REPORT.md
+            LOCATION_REPORT.md
+            OFFICIAL_REPORT.md
+            VERSION_REPORT.md
+            RECHECK_REPORT.md
+            public/data/official_pokedex*.json
+            public/data/map_regions*.json
+            public/data/species_only_ours.json
+      - if: always()
+        run: |
+          cat GENERATION_REPORT.md >> "$GITHUB_STEP_SUMMARY" || true
           cat DATA_COVERAGE.md >> "$GITHUB_STEP_SUMMARY" || true
           cat ENCOUNTER_REPORT.md >> "$GITHUB_STEP_SUMMARY" || true
           cat LOCATION_REPORT.md >> "$GITHUB_STEP_SUMMARY" || true
           cat OFFICIAL_REPORT.md >> "$GITHUB_STEP_SUMMARY" || true
+          cat VERSION_REPORT.md >> "$GITHUB_STEP_SUMMARY" || true
+          cat RECHECK_REPORT.md >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Fail unless the database was regenerated and version-verified
+        if: always()
+        run: |
+          if [ "${{ steps.verify.outcome }}" != "success" ]; then
+            echo "::error::Pokedex regeneration or build identifier verification failed (toolchain=${{ steps.toolchain.outcome }}, make tools=${{ steps.make_tools.outcome }}, make generated=${{ steps.make_generated.outcome }}, gen_docs=${{ steps.regen.outcome }}, verify=${{ steps.verify.outcome }}). The published copy was used for diagnostics only and is not eligible for deployment."
+            exit 1
+          fi
