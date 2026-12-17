@@ -14,12 +14,13 @@ if meta.get('fatal'):
     errors.append(meta['fatal'])
 if not recs:
     errors.append('no encounter records extracted')
-bad_species = sorted({r['species'] for r in recs if r['species'] not in sp_ids})
+none_recs = [r for r in recs if r['species'] == 'SPECIES_NONE']
+bad_species = sorted({r['species'] for r in recs if r['species'] not in sp_ids and r['species'] != 'SPECIES_NONE'})
 if bad_species:
     errors.append(str(len(bad_species)) + ' encounter species not in pokemon.json: ' + ', '.join(str(x) for x in bad_species[:15]))
-bad_levels = [r for r in recs if not (isinstance(r['min_level'], int) and isinstance(r['max_level'], int) and 1 <= r['min_level'] <= r['max_level'] <= 100)]
+bad_levels = [r for r in recs if r['species'] != 'SPECIES_NONE' and not (isinstance(r['min_level'], int) and isinstance(r['max_level'], int) and 1 <= r['min_level'] <= r['max_level'] <= 100)]
 if bad_levels:
-    errors.append(str(len(bad_levels)) + ' records with invalid levels, e.g. ' + '; '.join(r['map'] + ' ' + str(r['species']) + ' ' + str(r['min_level']) + '-' + str(r['max_level']) for r in bad_levels[:5]))
+    errors.append(str(len(bad_levels)) + ' records with invalid levels, e.g. ' + '; '.join(str(r['location']) + ' ' + str(r['species']) + ' ' + str(r['min_level']) + '-' + str(r['max_level']) for r in bad_levels[:5]))
 sums = collections.defaultdict(float)
 nopct = 0
 for r in recs:
@@ -36,8 +37,15 @@ if mism:
 nofield = [i for i in meta['issues'] if i['kind'] == 'no_field_definition']
 if nofield:
     warnings.append(str(len(nofield)) + ' tables use a method with no field definition, e.g. ' + json.dumps(nofield[:3]))
+if none_recs:
+    warnings.append(str(len(none_recs)) + ' records use SPECIES_NONE (empty slots), e.g. ' + ', '.join(sorted({str(r['location']) + '/' + r['method'] for r in none_recs})[:8]))
 if nopct:
-    warnings.append(str(nopct) + ' records have no computable percentage')
+    warnings.append(str(nopct) + ' records have no computable percentage (' + str(sum(1 for r in recs if r['percent'] is None and not r['for_maps'])) + ' in non-map groups such as Battle Pyramid/Pike)')
+aliased = sorted({r['species_alias_of'] + '->' + r['species'] for r in recs if r.get('species_alias_of')})
+if aliased:
+    warnings.append(str(len(aliased)) + ' encounter species names resolved through species.h aliases, e.g. ' + ', '.join(aliased[:6]))
+if meta.get('variants'):
+    warnings.append('table variants derived from base_label suffixes (not verified as time of day): ' + ', '.join(meta['variants'][:20]))
 if meta['non_table_keys']:
     warnings.append('entry keys that are not encounter tables (possible time/season/flag conditions): ' + json.dumps(meta['non_table_keys']))
 
@@ -55,6 +63,8 @@ for g in meta['groups']:
         lines.append('  - field ' + str(f['type']) + ' rates=' + json.dumps(f['rates']) + (' groups=' + json.dumps(f['groups']) if f['groups'] else ''))
 lines += ['', '## Entry keys seen', '- ' + json.dumps(meta['entry_key_census']), '', '## Errors'] + (['- ' + e for e in errors] or ['- none']) + ['', '## Warnings'] + (['- ' + w for w in warnings] or ['- none'])
 lines += ['', '## Example entry', '', '```json', str(meta['example_entry']), '```']
+for i in mism[:3]:
+    lines += ['', '## Mismatch example: ' + str(i['map']) + ' ' + str(i['base_label']) + ' ' + str(i['method']) + ' (' + str(i['mons']) + ' mons, ' + str(i['rates']) + ' rates)', '', '```json', str(i.get('example', '')), '```']
 (root / 'ENCOUNTER_REPORT.md').write_text('\n'.join(lines) + '\n')
 print('\n'.join(lines))
 sys.exit(1 if errors else 0)
