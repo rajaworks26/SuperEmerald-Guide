@@ -26,7 +26,12 @@ jobs:
       - if: always()
         run: python scripts/validate_locations.py
       - if: always()
+        run: python scripts/extract_official_pokedex.py
+      - if: always()
+        run: python scripts/crossref_official.py
+      - if: always()
         run: |
           cat DATA_COVERAGE.md >> "$GITHUB_STEP_SUMMARY" || true
           cat ENCOUNTER_REPORT.md >> "$GITHUB_STEP_SUMMARY" || true
           cat LOCATION_REPORT.md >> "$GITHUB_STEP_SUMMARY" || true
+          cat OFFICIAL_REPORT.md >> "$GITHUB_STEP_SUMMARY" || true
