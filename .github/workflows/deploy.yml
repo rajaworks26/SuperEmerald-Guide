@@ -68,6 +68,10 @@ jobs:
           echo '{"eligible_for_deployment": true, "source": "regenerated from the pinned commit with gen_docs.py", "build_verified": true}' > public/data/official_pokedex_status.json
       - run: python scripts/crossref_official.py
       - run: python scripts/build_site_data.py
+      - name: Group transformations and locations for players
+        run: python scripts/refine_site_data.py
+      - name: Validate the player-facing data
+        run: python scripts/validate_site.py
       - if: always()
         run: |
           cat DATA_COVERAGE.md >> "$GITHUB_STEP_SUMMARY" || true
@@ -75,6 +79,7 @@ jobs:
           cat LOCATION_REPORT.md >> "$GITHUB_STEP_SUMMARY" || true
           cat OFFICIAL_REPORT.md >> "$GITHUB_STEP_SUMMARY" || true
           cat SITE_DATA_REPORT.md >> "$GITHUB_STEP_SUMMARY" || true
+          cat VALIDATE_SITE_REPORT.md >> "$GITHUB_STEP_SUMMARY" || true
       - name: Upload logs and reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -88,6 +93,7 @@ jobs:
             LOCATION_REPORT.md
             OFFICIAL_REPORT.md
             SITE_DATA_REPORT.md
+            VALIDATE_SITE_REPORT.md
       - name: Keep the raw datasets out of the website bundle
         run: |
           mkdir -p raw
