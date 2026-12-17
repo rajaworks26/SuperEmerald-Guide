@@ -64,7 +64,8 @@ jobs:
           grep -q "Build ${pin:0:10}" artifacts/pokedex_regenerated.html
       - run: python scripts/extract_official_pokedex.py
       - name: Mark the database eligible (build identifier verified)
-        run: echo '{"eligible_for_deployment": true, "source": "regenerated from the pinned commit with gen_docs.py", "build_verified": true}' > public/data/official_pokedex_status.json
+        run: |
+          echo '{"eligible_for_deployment": true, "source": "regenerated from the pinned commit with gen_docs.py", "build_verified": true}' > public/data/official_pokedex_status.json
       - run: python scripts/crossref_official.py
       - run: python scripts/build_site_data.py
       - if: always()
