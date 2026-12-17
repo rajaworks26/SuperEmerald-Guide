@@ -22,6 +22,11 @@ jobs:
       - if: always()
         run: python scripts/validate_encounters.py
       - if: always()
+        run: python scripts/extract_locations.py
+      - if: always()
+        run: python scripts/validate_locations.py
+      - if: always()
         run: |
           cat DATA_COVERAGE.md >> "$GITHUB_STEP_SUMMARY" || true
           cat ENCOUNTER_REPORT.md >> "$GITHUB_STEP_SUMMARY" || true
+          cat LOCATION_REPORT.md >> "$GITHUB_STEP_SUMMARY" || true
