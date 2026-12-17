@@ -9,6 +9,8 @@ COMMIT = meta['upstream_commit']
 REL = 'src/data/pokemon/species_info/'
 FAM = root / '.upstream' / REL
 START = re.compile(r'^\s*\[(SPECIES_\w+)\]\s*=\s*(\{)?\s*$')
+ALIAS = re.compile(r'^\s*\[(SPECIES_\w+)\]\s*=\s*(\w+)\s*,?\s*$')
+DEF = re.compile(r'^#define\s+(\w+)\s*\\\s*$')
 COND = re.compile(r'^\s*#\s*(if|ifdef|ifndef|elif|else|endif)\b(.*)$')
 STATS = ['baseHP', 'baseAttack', 'baseDefense', 'baseSpeed', 'baseSpAttack', 'baseSpDefense']
 STR = re.compile(r'"(?:[^"\\]|\\.)*"')
@@ -82,16 +84,22 @@ def parse_evos(text):
 
 
 def parse_block(ident, body, gen, fname, start, end, conds):
-    stats = {}
+    stats, stats_raw = {}, {}
     for k in STATS:
-        v = first(r'\.' + k + r'\s*=\s*(\d+)', body)
-        stats[k] = int(v) if v else None
+        v = first(r'\.' + k + r'\s*=\s*([^,]+),', body)
+        if v is not None and v.isdigit():
+            stats[k] = int(v)
+        else:
+            stats[k] = None
+            if v is not None:
+                stats_raw[k] = v
     rec = {
         'id': ident,
         'family_file_generation': gen,
         'name': first(r'\.speciesName\s*=\s*_\("((?:[^"\\]|\\.)*)"\)', body),
         'natDexNum': first(r'\.natDexNum\s*=\s*(\w+)', body),
         'stats': stats,
+        'stats_raw': stats_raw,
         'bst': sum(stats.values()) if all(v is not None for v in stats.values()) else None,
         'types': args(first(r'\.types\s*=\s*MON_TYPES\(([^)]*)\)', body)),
         'abilities': args(first(r'\.abilities\s*=\s*\{([^}]*)\}', body)),
@@ -102,15 +110,39 @@ def parse_block(ident, body, gen, fname, start, end, conds):
         'preprocessor_conditions': list(conds),
         'obtainability': 'requires_manual_review',
         'source': {'file': REL + fname, 'line_start': start, 'line_end': end, 'commit': COMMIT},
+        '_body': body,
     }
-    rec['missing_fields'] = [k for k in ('name', 'natDexNum', 'bst', 'types', 'abilities') if not rec[k]]
+    miss = [k for k in ('name', 'natDexNum', 'types', 'abilities') if not rec[k]]
+    miss += [k for k in STATS if stats[k] is None]
+    rec['missing_fields'] = miss
     return rec
 
 
+files = sorted(FAM.glob('gen_*_families.h'))
+texts = {f: f.read_text(encoding='utf-8', errors='replace').splitlines() for f in files}
+
+macros = {}
+for f, lines in texts.items():
+    j = 0
+    while j < len(lines):
+        m = DEF.match(lines[j])
+        if not m:
+            j += 1
+            continue
+        k, body = j + 1, []
+        while k < len(lines):
+            s = lines[k].rstrip()
+            body.append(s[:-1] if s.endswith('\\') else s)
+            if not s.endswith('\\'):
+                break
+            k += 1
+        macros[m.group(1)] = ('\n'.join(body), f.name, j + 1, k + 1)
+        j = k + 1
+
 species, problems = [], []
-for f in sorted(FAM.glob('gen_*_families.h')):
+for f in files:
     gen = int(re.search(r'gen_(\d+)', f.name).group(1))
-    lines = f.read_text(encoding='utf-8', errors='replace').splitlines()
+    lines = texts[f]
     stack, i = [], 0
     while i < len(lines):
         m = COND.match(lines[i])
@@ -138,10 +170,31 @@ for f in sorted(FAM.glob('gen_*_families.h')):
                 problems.append({'file': REL + f.name, 'line': i + 1, 'id': m.group(1), 'error': repr(ex)})
             i = end + 1
             continue
+        m = ALIAS.match(lines[i])
+        if m:
+            if m.group(2) in macros:
+                mb, mf, ms, me = macros[m.group(2)]
+                try:
+                    rec = parse_block(m.group(1), mb, gen, mf, ms, me, stack)
+                    rec['alias'] = {'file': REL + f.name, 'line': i + 1, 'macro': m.group(2)}
+                    species.append(rec)
+                except Exception as ex:
+                    problems.append({'file': REL + f.name, 'line': i + 1, 'id': m.group(1), 'error': repr(ex)})
+            else:
+                problems.append({'file': REL + f.name, 'line': i + 1, 'id': m.group(1), 'error': 'alias target is not a known macro: ' + m.group(2)})
         i += 1
+
+examples = []
+for s in species:
+    if s['missing_fields'] and len(examples) < 4:
+        examples.append({'id': s['id'], 'missing': s['missing_fields'], 'source': s['source'],
+                         'snippet': s['_body'].splitlines()[:45]})
+for s in species:
+    s.pop('_body', None)
 
 out = root / 'public' / 'data'
 out.mkdir(parents=True, exist_ok=True)
 (out / 'pokemon.json').write_text(json.dumps({'upstream_commit': COMMIT, 'count': len(species), 'species': species}, indent=1))
 (out / 'extraction_problems.json').write_text(json.dumps(problems, indent=1))
-print('species', len(species), 'problems', len(problems))
+(out / 'missing_examples.json').write_text(json.dumps(examples, indent=1))
+print('species', len(species), 'macros', len(macros), 'problems', len(problems))
