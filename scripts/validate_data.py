@@ -36,7 +36,8 @@ if missing:
 if prob:
     warnings.append(str(len(prob)) + ' blocks failed to parse, e.g. ' + '; '.join(p['id'] + ': ' + p['error'] for p in prob[:5]))
 if xmeta['unresolved_identifiers']:
-    warnings.append(str(len(xmeta['unresolved_identifiers'])) + ' identifiers in #if conditions were undefined (treated as 0): ' + ', '.join(xmeta['unresolved_identifiers'][:15]))
+    at = xmeta.get('unresolved_at', {})
+    warnings.append(str(len(xmeta['unresolved_identifiers'])) + ' identifiers in #if conditions were undefined (treated as 0): ' + ', '.join(n + ' @ ' + at.get(n, '?') for n in xmeta['unresolved_identifiers'][:15]))
 if xmeta['condition_error_count']:
     warnings.append(str(xmeta['condition_error_count']) + ' #if conditions could not be evaluated (treated as false), e.g. ' + '; '.join(c['expr'] + ' [' + c['error'] + ']' for c in xmeta['condition_errors'][:5]))
 nodex = [s['id'] for s in sp if s.get('natDexNumber') is None]
@@ -61,8 +62,8 @@ lines = [
 ] + (['- ' + e for e in errors] or ['- none']) + ['', '## Warnings'] + (['- ' + w for w in warnings] or ['- none'])
 if examples:
     lines += ['', '## Missing-field examples']
-    for ex in examples[:3]:
-        lines += ['', '### ' + ex['id'] + ' missing: ' + ', '.join(ex['missing']), '', '```c'] + ex['snippet'][:40] + ['```']
+    for ex in examples[:5]:
+        lines += ['', '### ' + ex['id'] + ' missing: ' + ', '.join(ex['missing']), '', '```c'] + ex['snippet'][:28] + ['```']
 (root / 'DATA_COVERAGE.md').write_text('\n'.join(lines) + '\n')
 print('\n'.join(lines))
 sys.exit(1 if errors else 0)

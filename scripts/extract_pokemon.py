@@ -37,7 +37,10 @@ class Env:
         self.fmacros = {}
         self.src = {}
         self.unresolved = set()
+        self.unresolved_at = {}
         self.cond_errors = []
+        self.consts = {}
+        self.track = True
 
 
 class Ev:
@@ -112,13 +115,16 @@ class Ev:
             if paren:
                 self.take()
             return int(n in self.env.defs or n in self.env.fmacros)
-        if self.peek() == '(' and t not in self.env.defs:
+        if self.peek() == '(' and t not in self.env.defs and t not in self.env.consts:
             raise ValueError('function-like macro in expression: ' + t)
         if t in self.env.defs:
             if self.depth > 25:
                 raise ValueError('macro recursion: ' + t)
             return Ev(self.env, self.depth + 1).eval(self.env.defs[t])
-        self.env.unresolved.add(t)
+        if t in self.env.consts:
+            return Ev(self.env, self.depth + 1).eval(self.env.consts[t])
+        if self.env.track:
+            self.env.unresolved.add(t)
         return 0
 
 
@@ -133,8 +139,12 @@ def preprocess(lines, env, fname):
         return stack[-1][2] if stack else True
 
     def cond(expr):
+        before = set(env.unresolved)
         try:
-            return bool(Ev(env).eval(expr))
+            r = bool(Ev(env).eval(expr))
+            for nm in env.unresolved - before:
+                env.unresolved_at.setdefault(nm, fname + ':' + str(i + 1))
+            return r
         except Exception as ex:
             env.cond_errors.append({'file': fname, 'line': i + 1, 'expr': expr[:80], 'error': str(ex)})
             return False
@@ -250,11 +260,136 @@ def num(env, expr):
     pf = re.match(r'^PERCENT_FEMALE\(([\d.]+)\)$', expr)
     if pf:
         return min(254, int(float(pf.group(1)) * 255 / 100))
+    env.track = False
     try:
         v = Ev(env).eval(expr)
         return int(v) if float(v).is_integer() else v
     except Exception:
         return None
+    finally:
+        env.track = True
+
+
+IDCALL = re.compile(r'\b([A-Za-z_]\w*)\s*\(')
+IDENT = re.compile(r'\b[A-Za-z_]\w*\b')
+
+
+def expand_text(env, text):
+    strs = []
+
+    def mask(m):
+        strs.append(m.group(0))
+        return '\x00%d\x00' % (len(strs) - 1)
+
+    t = STR.sub(mask, text)
+    for _ in range(8):
+        changed = False
+        if env.fmacros:
+            out, pos = [], 0
+            while True:
+                m = IDCALL.search(t, pos)
+                if not m:
+                    out.append(t[pos:])
+                    break
+                if m.group(1) not in env.fmacros:
+                    out.append(t[pos:m.end()])
+                    pos = m.end()
+                    continue
+                o = m.end() - 1
+                e = balanced(t, o)
+                params, body = env.fmacros[m.group(1)]
+                a = split_top(t[o + 1:e]) if e > 0 else None
+                if a is None or len(a) != len(params):
+                    out.append(t[pos:m.end()])
+                    pos = m.end()
+                    continue
+                mp = dict(zip(params, a))
+                exp = IDENT.sub(lambda x: mp.get(x.group(0), x.group(0)), body).replace('##', '')
+                out.append(t[pos:m.start()])
+                out.append(exp)
+                pos = e + 1
+                changed = True
+            t = ''.join(out)
+        t2 = IDENT.sub(lambda m: env.defs.get(m.group(0), m.group(0)), t)
+        if t2 != t:
+            changed = True
+            t = t2
+        if not changed or len(t) > 400000:
+            break
+    return re.sub('\x00(\\d+)\x00', lambda m: strs[int(m.group(1))], t)
+
+
+def field_raw(body, name):
+    m = re.search(r'\.' + name + r'\s*=\s*', body)
+    if not m:
+        return None
+    depth, i, instr = 0, m.end(), False
+    start = i
+    while i < len(body):
+        c = body[i]
+        if instr:
+            if c == '\\':
+                i += 1
+            elif c == '"':
+                instr = False
+        elif c == '"':
+            instr = True
+        elif c in '({':
+            depth += 1
+        elif c in ')}':
+            depth -= 1
+            if depth < 0:
+                break
+        elif c == ',' and depth == 0:
+            break
+        i += 1
+    return body[start:i].strip()
+
+
+def top_index(s, ch):
+    depth, lvl = 0, 0
+    for i, c in enumerate(s):
+        if c in '({':
+            depth += 1
+        elif c in ')}':
+            depth -= 1
+        elif depth == 0:
+            if ch == '?' and c == '?':
+                return i
+            if ch == ':':
+                if c == '?':
+                    lvl += 1
+                elif c == ':':
+                    if lvl == 0:
+                        return i
+                    lvl -= 1
+    return -1
+
+
+def resolve(env, raw):
+    if raw is None:
+        return None
+    s = raw.strip()
+    for _ in range(12):
+        if s.startswith('(') and balanced(s, 0) == len(s) - 1:
+            s = s[1:-1].strip()
+            continue
+        q = top_index(s, '?')
+        if q < 0:
+            return s
+        rest = s[q + 1:]
+        k = top_index(rest, ':')
+        if k < 0:
+            return s
+        env.track = False
+        try:
+            c = Ev(env).eval(s[:q])
+        except Exception:
+            return s
+        finally:
+            env.track = True
+        s = (rest[:k] if c else rest[k + 1:]).strip()
+    return s
 
 
 def parse_evos(text):
@@ -291,14 +426,18 @@ def parse_evos(text):
 
 
 def parse_block(env, dex, ident, body, gen, fname, start, end):
+    body = expand_text(env, body)
     stats, stats_raw = {}, {}
     for k in STATS:
-        v = first(r'\.' + k + r'\s*=\s*([^,]+),', body)
+        v = resolve(env, field_raw(body, k))
         n = num(env, v)
         stats[k] = n if isinstance(n, int) else None
         if stats[k] is None and v is not None:
             stats_raw[k] = v
     dexraw = first(r'\.natDexNum\s*=\s*(\w+)', body)
+    tv = resolve(env, field_raw(body, 'types')) or ''
+    av = resolve(env, field_raw(body, 'abilities')) or ''
+    gv = resolve(env, field_raw(body, 'genderRatio'))
     rec = {
         'id': ident,
         'family_file_generation': gen,
@@ -308,18 +447,24 @@ def parse_block(env, dex, ident, body, gen, fname, start, end):
         'stats': stats,
         'stats_raw': stats_raw,
         'bst': sum(stats.values()) if all(v is not None for v in stats.values()) else None,
-        'types': args(first(r'\.types\s*=\s*MON_TYPES\(([^)]*)\)', body)),
-        'abilities': args(first(r'\.abilities\s*=\s*\{([^}]*)\}', body)),
-        'catchRate': num(env, first(r'\.catchRate\s*=\s*([^,]+),', body)),
-        'genderRatio_raw': first(r'\.genderRatio\s*=\s*([^,]+),', body),
-        'genderRatio': num(env, first(r'\.genderRatio\s*=\s*([^,]+),', body)),
-        'eggGroups': args(first(r'MON_EGG_GROUPS\(([^)]*)\)', body)),
+        'types': args(first(r'MON_TYPES\(([^)]*)\)', tv)),
+        'abilities': args(av[1:-1]) if av.startswith('{') and av.endswith('}') else [],
+        'catchRate': num(env, resolve(env, field_raw(body, 'catchRate'))),
+        'genderRatio_raw': gv,
+        'genderRatio': num(env, gv),
+        'eggGroups': args(first(r'MON_EGG_GROUPS\(([^)]*)\)', resolve(env, field_raw(body, 'eggGroups')) or '')),
         'evolutions': parse_evos(body),
         'config_evaluated': True,
         'obtainability': 'requires_manual_review',
         'source': {'file': REL + fname, 'line_start': start, 'line_end': end, 'commit': COMMIT},
         '_body': body,
     }
+    for e in rec['evolutions']:
+        p = e.get('param')
+        if p and re.search(r'\?|[<>]=?|^\d+$', p):
+            n = num(env, resolve(env, p))
+            if isinstance(n, int):
+                e['param_resolved'] = n
     miss = [k for k in ('name', 'natDexNum', 'types', 'abilities') if not rec[k]]
     miss += [k for k in STATS if stats[k] is None]
     rec['missing_fields'] = miss
@@ -340,6 +485,12 @@ def load_env():
                 if m:
                     env.defs[m.group(1)] = m.group(2).strip()
                     scanned.append(str(p.relative_to(UP)))
+    cp = UP / 'include' / 'constants' / 'pokemon.h'
+    if cp.exists():
+        for ln in cp.read_text(encoding='utf-8', errors='replace').splitlines():
+            m = re.match(r'^\s*#\s*define\s+([A-Z][A-Z0-9_]*)\s+([^/\\\n]+?)\s*(?://.*)?$', ln)
+            if m:
+                env.consts[m.group(1)] = m.group(2)
     cfg = []
     cdir = UP / 'include' / 'config'
     if cdir.exists():
@@ -426,8 +577,12 @@ def main():
                 else:
                     problems.append({'file': REL + f.name, 'line': i + 1, 'id': m.group(1), 'error': 'alias target is not a known species macro: ' + name})
             i += 1
-    examples = [{'id': s['id'], 'missing': s['missing_fields'], 'source': s['source'], 'snippet': s['_body'].splitlines()[:45]}
-                for s in species if s['missing_fields']][:4]
+    examples, seen_sig = [], set()
+    for s in species:
+        sig = tuple(s['missing_fields'])
+        if sig and sig not in seen_sig and len(examples) < 8:
+            seen_sig.add(sig)
+            examples.append({'id': s['id'], 'missing': s['missing_fields'], 'source': s['source'], 'snippet': s['_body'].splitlines()[:40]})
     for s in species:
         s.pop('_body', None)
     out = root / 'public' / 'data'
@@ -437,7 +592,7 @@ def main():
     (out / 'missing_examples.json').write_text(json.dumps(examples, indent=1))
     (out / 'extraction_meta.json').write_text(json.dumps({
         'config_files_evaluated': cfg, 'defines': len(env.defs), 'function_macros': len(env.fmacros),
-        'dex_constants_resolved': len(dex), 'unresolved_identifiers': sorted(env.unresolved)[:200],
+        'dex_constants_resolved': len(dex), 'unresolved_identifiers': sorted(env.unresolved)[:200], 'unresolved_at': env.unresolved_at,
         'condition_errors': env.cond_errors[:50], 'condition_error_count': len(env.cond_errors)}, indent=1))
     print('species', len(species), 'problems', len(problems), 'unresolved', len(env.unresolved), 'cond_errors', len(env.cond_errors))
 
