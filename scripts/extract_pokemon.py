@@ -304,7 +304,7 @@ def expand_text(env, text):
                     pos = m.end()
                     continue
                 mp = dict(zip(params, a))
-                exp = IDENT.sub(lambda x: mp.get(x.group(0), x.group(0)), body).replace('##', '')
+                exp = re.sub(r'\s*##\s*', '', IDENT.sub(lambda x: mp.get(x.group(0), x.group(0)), body))
                 out.append(t[pos:m.start()])
                 out.append(exp)
                 pos = e + 1
@@ -447,7 +447,7 @@ def parse_block(env, dex, ident, body, gen, fname, start, end):
         'stats': stats,
         'stats_raw': stats_raw,
         'bst': sum(stats.values()) if all(v is not None for v in stats.values()) else None,
-        'types': args(first(r'MON_TYPES\(([^)]*)\)', tv)),
+        'types': list(dict.fromkeys(re.findall(r'\bTYPE_[A-Z0-9_]+\b', tv))),
         'abilities': args(av[1:-1]) if av.startswith('{') and av.endswith('}') else [],
         'catchRate': num(env, resolve(env, field_raw(body, 'catchRate'))),
         'genderRatio_raw': gv,
@@ -553,7 +553,7 @@ def main():
                     problems.append({'file': REL + f.name, 'line': i + 1, 'id': m.group(1), 'error': 'macro %s expects %d args, got %d' % (m.group(2), len(params), len(a))})
                 else:
                     mp = dict(zip(params, a))
-                    body = re.sub(r'\b(\w+)\b', lambda x: mp.get(x.group(1), x.group(0)), mbody).replace('##', '')
+                    body = re.sub(r'\s*##\s*', '', re.sub(r'\b(\w+)\b', lambda x: mp.get(x.group(1), x.group(0)), mbody))
                     sf, ls, le = env.src.get(m.group(2), (REL + f.name, i + 1, i + 1))
                     try:
                         rec = parse_block(env, dex, m.group(1), body, gen, f.name, i + 1, i + 1)
