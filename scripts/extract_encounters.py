@@ -37,6 +37,9 @@ if not isinstance(groups, list):
     sys.exit('unexpected wild_encounters.json structure')
 
 issues, key_census, extras_census = [], collections.Counter(), collections.Counter()
+unreachable, unreachable_total = [], 0
+order_ctr = collections.Counter()
+tod_labels, post_league_labels = set(), set()
 agg = collections.OrderedDict()
 group_info = []
 example = None
@@ -60,6 +63,15 @@ for gi, g in enumerate(groups):
             example = json.dumps(enc)[:1800]
         mapid, base = enc.get('map'), enc.get('base_label')
         loc = mapid or base
+        header_order = order_ctr[(gi, loc)]
+        order_ctr[(gi, loc)] += 1
+        _t = re.search(r'_(Morning|Day|Evening|Night)$', base or '')
+        tod = _t.group(1) if _t else None
+        post_league = 'PostLeague' in (base or '')
+        if tod:
+            tod_labels.add(tod)
+        if post_league:
+            post_league_labels.add(base)
         root_label = roots.get(mapid)
         variant = base[len(root_label):].lstrip('_') if (root_label and base and base != root_label and base.startswith(root_label)) else None
         entry_extras = {}
@@ -78,7 +90,12 @@ for gi, g in enumerate(groups):
                     issues.append({'kind': 'no_field_definition', 'map': mapid, 'method': k, 'group': label})
                 rates = None
             mons = v['mons']
-            if rates is not None and len(mons) != len(rates):
+            if rates is not None and len(mons) > len(rates):
+                unreachable_total += len(mons) - len(rates)
+                unreachable.append({'location': loc, 'base_label': base, 'method': k, 'mons': len(mons), 'rates': len(rates),
+                                    'ignored_species': sorted({str(m.get('species')) for m in mons[len(rates):]})})
+                mons = mons[:len(rates)]
+            elif rates is not None and len(mons) < len(rates):
                 issue = {'kind': 'slot_count_mismatch', 'map': mapid, 'base_label': base, 'method': k, 'mons': len(mons), 'rates': len(rates)}
                 if sum(1 for x in issues if x['kind'] == 'slot_count_mismatch') < 3:
                     issue['example'] = json.dumps(v)[:1500]
@@ -103,7 +120,7 @@ for gi, g in enumerate(groups):
                 r = agg.get(key)
                 lo, hi = mon.get('min_level'), mon.get('max_level')
                 if r is None:
-                    agg[key] = {'map': mapid, 'location': loc, 'for_maps': formaps, 'base_label': base, 'variant': variant, 'group': label, 'method': k, 'rod': rod,
+                    agg[key] = {'map': mapid, 'location': loc, 'for_maps': formaps, 'base_label': base, 'variant': variant, 'time_of_day': tod, 'after_sinnoh_league': post_league, 'header_order': header_order, 'empty_slot': sp == 'SPECIES_NONE', 'group': label, 'method': k, 'rod': rod,
                                 'species': sp, 'species_alias_of': sp_raw if sp != sp_raw else None, 'min_level': lo, 'max_level': hi,
                                 'percent': pct, 'slots': [i], 'table_encounter_rate': v.get('encounter_rate'),
                                 'table_key': [loc, base, k, rod, json.dumps(entry_extras, sort_keys=True), json.dumps(table_extras, sort_keys=True)],
@@ -126,5 +143,5 @@ for r in records:
 (out / 'encounter_meta.json').write_text(json.dumps({
     'groups': group_info, 'entry_key_census': dict(key_census), 'non_table_keys': dict(extras_census),
     'issues': issues[:100], 'issue_count': len(issues), 'slot_total': slot_total, 'record_count': len(records),
-    'maps': len({r['map'] for r in records if r['map']}), 'variants': sorted({r['variant'] for r in records if r['variant']}), 'aliases_loaded': len(ALIAS), 'species': len({r['species'] for r in records}), 'example_entry': example}, indent=1))
+    'maps': len({r['map'] for r in records if r['map']}), 'variants': sorted({r['variant'] for r in records if r['variant']}), 'aliases_loaded': len(ALIAS), 'time_of_day_labels': sorted(tod_labels), 'post_league_labels': len(post_league_labels), 'unreachable_slot_total': unreachable_total, 'unreachable': unreachable[:40], 'species': len({r['species'] for r in records}), 'example_entry': example}, indent=1))
 print('records', len(records), 'slots', slot_total, 'maps', len({r['map'] for r in records if r['map']}), 'issues', len(issues))

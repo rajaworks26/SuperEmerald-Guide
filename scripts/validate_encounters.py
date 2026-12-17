@@ -34,18 +34,21 @@ if bad_sums:
 mism = [i for i in meta['issues'] if i['kind'] == 'slot_count_mismatch']
 if mism:
     errors.append(str(meta['issue_count']) + ' structural issues, e.g. ' + json.dumps(mism[:3]))
+unr = meta.get('unreachable', [])
+if unr:
+    warnings.append(str(len(unr)) + ' tables list more Pokemon than the declared slot rates (' + str(meta.get('unreachable_slot_total')) + ' extra slots). wild_encounter.c only picks indices below the declared count, so extra slots are excluded from records. e.g. ' + json.dumps(unr[:3]))
 nofield = [i for i in meta['issues'] if i['kind'] == 'no_field_definition']
 if nofield:
     warnings.append(str(len(nofield)) + ' tables use a method with no field definition, e.g. ' + json.dumps(nofield[:3]))
 if none_recs:
-    warnings.append(str(len(none_recs)) + ' records use SPECIES_NONE (empty slots), e.g. ' + ', '.join(sorted({str(r['location']) + '/' + r['method'] for r in none_recs})[:8]))
+    warnings.append(str(len(none_recs)) + ' records use SPECIES_NONE (wild_encounter.c returns no encounter for these slots), e.g. ' + ', '.join(sorted({str(r['location']) + '/' + r['method'] for r in none_recs})[:8]))
 if nopct:
     warnings.append(str(nopct) + ' records have no computable percentage (' + str(sum(1 for r in recs if r['percent'] is None and not r['for_maps'])) + ' in non-map groups such as Battle Pyramid/Pike)')
 aliased = sorted({r['species_alias_of'] + '->' + r['species'] for r in recs if r.get('species_alias_of')})
 if aliased:
     warnings.append(str(len(aliased)) + ' encounter species names resolved through species.h aliases, e.g. ' + ', '.join(aliased[:6]))
 if meta.get('variants'):
-    warnings.append('table variants derived from base_label suffixes (not verified as time of day): ' + ', '.join(meta['variants'][:20]))
+    warnings.append('base_label suffix variants: ' + ', '.join(meta['variants'][:20]) + '; time-of-day suffixes parsed: ' + ', '.join(meta.get('time_of_day_labels', [])) + '; PostLeague labels: ' + str(meta.get('post_league_labels')))
 if meta['non_table_keys']:
     warnings.append('entry keys that are not encounter tables (possible time/season/flag conditions): ' + json.dumps(meta['non_table_keys']))
 
