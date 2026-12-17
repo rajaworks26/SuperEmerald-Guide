@@ -7,6 +7,7 @@ data = root / 'public/data'
 d = json.loads((data / 'pokemon.json').read_text())
 prob = json.loads((data / 'extraction_problems.json').read_text())
 examples = json.loads((data / 'missing_examples.json').read_text())
+xmeta = json.loads((data / 'extraction_meta.json').read_text())
 sp = d['species']
 ids = [s['id'] for s in sp]
 idset = set(ids)
@@ -34,16 +35,22 @@ if missing:
     warnings.append('missing by field: ' + ', '.join(k + '=' + str(v) for k, v in by_field.most_common()))
 if prob:
     warnings.append(str(len(prob)) + ' blocks failed to parse, e.g. ' + '; '.join(p['id'] + ': ' + p['error'] for p in prob[:5]))
+if xmeta['unresolved_identifiers']:
+    warnings.append(str(len(xmeta['unresolved_identifiers'])) + ' identifiers in #if conditions were undefined (treated as 0): ' + ', '.join(xmeta['unresolved_identifiers'][:15]))
+if xmeta['condition_error_count']:
+    warnings.append(str(xmeta['condition_error_count']) + ' #if conditions could not be evaluated (treated as false), e.g. ' + '; '.join(c['expr'] + ' [' + c['error'] + ']' for c in xmeta['condition_errors'][:5]))
+nodex = [s['id'] for s in sp if s.get('natDexNumber') is None]
+if nodex:
+    warnings.append(str(len(nodex)) + ' species have no resolved National Dex number, e.g. ' + ', '.join(nodex[:8]))
 
 evos = sum(len(s['evolutions']) for s in sp)
-conditional = sum(1 for s in sp if s['preprocessor_conditions'])
 lines = [
     '# Data Coverage',
     '',
     'Upstream commit: `' + d['upstream_commit'] + '`',
     '',
-    '- Species blocks parsed: ' + str(len(sp)),
-    '- Species behind preprocessor conditions (enabled state not evaluated): ' + str(conditional),
+    '- Config headers evaluated: ' + ', '.join(xmeta['config_files_evaluated']),
+    '- Species records parsed (preprocessor conditions evaluated): ' + str(len(sp)),
     '- Evolution records parsed: ' + str(evos),
     '- Species with missing fields: ' + str(len(missing)),
     '- Blocks that failed to parse: ' + str(len(prob)),
