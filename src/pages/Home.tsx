@@ -2,7 +2,7 @@ import type { SiteInfo } from '../site/types';
 export default function Home({ info }: { info: SiteInfo | null }) {
 const c = info?.counts;
 const cards: Array<[string, string, string]> = [
-['Pokédex', '#/pokedex', c ? c.species + ' Pokédex entries (' + c.official_species + ' in the creator Pokédex), with battle transformations inside their Pokémon' : 'Stats, abilities, evolutions, learnsets and wild locations'],
+['Pokédex', '#/pokedex', c ? c.species + ' Pokédex entries, one for each National Dex number, with every form on its Pokémon page' : 'Stats, abilities, evolutions, learnsets and wild locations'],
 ['Locations', '#/locations', c && c.places ? c.places + ' locations with wild Pokémon across Hoenn, Kanto, the Sevii Islands, Johto and Sinnoh' : 'Hoenn, Kanto, Sevii Islands, Johto and Sinnoh'],
 ['Moves', '#/moves', c ? c.moves + ' moves with learner lists' : 'Moves with learner lists'],
 ['Abilities', '#/abilities', c ? c.abilities + ' abilities with their Pokémon' : 'Abilities with their Pokémon'],
@@ -25,7 +25,7 @@ Searchable data for the Super Emerald ROM hack, taken from the creator&apos;s ow
 <ul>
 <li>Stats, types, abilities, descriptions, evolutions, level-up and teachable moves from the creator&apos;s Pokédex.</li>
 <li>Wild encounter tables with chances, levels, rods, time of day and the post-League tables, grouped by location.</li>
-<li>Mega Evolutions, Gigantamax and other battle-only transformations appear inside the Pokémon they belong to, and are not presented as separate catchable Pokémon.</li>
+<li>Regional, battle and other alternate forms are selected on the page of their Pokémon, each with its own stats, abilities, evolutions, moves and locations.</li>
 </ul>
 <h2>Not documented yet</h2>
 <p>Items, shops, gifts, trades, trainers, static encounters, eggs and story progression. A Pokémon without a listed source has undocumented acquisition, which does not mean it cannot be obtained.</p>

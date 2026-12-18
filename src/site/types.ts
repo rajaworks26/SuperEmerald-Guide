@@ -12,7 +12,7 @@ export type Evo = { method: string | null; method_label: string; param: unknown;
 export type Enc = { map: string; place: string | null; region: string | null; method: string; rod: string | null; tod: string; post: boolean; pct: number | null; min: number; max: number; slots: number[]; rate: number | null; label: string; src: string | null; read: boolean; why?: string; grp?: string | null; sub?: string };
 export type Facility = { group: string | null; label: string | null; method: string; min: number; max: number };
 export type AbilityRef = { k: string; n: string; d: string | null; hidden: boolean };
-export type FormRef = { k: string; dn: string; note: string | null };
+export type FormRef = { k: string; label: string; dn: string; note: string | null };
 export type Species = {
 k: string; n: string; dn: string; g?: number | null; num: number; official: boolean; form: string; form_note: string | null; base?: string; forms?: FormRef[];
 t: string[]; types_source: string; s: Array<number | null>; bst: number; abilities: AbilityRef[]; catch: number | null; gender: unknown; egg: string[]; cat: string | null; desc: string | null;
