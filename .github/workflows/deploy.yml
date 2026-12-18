@@ -70,6 +70,8 @@ jobs:
       - run: python scripts/build_site_data.py
       - name: Group transformations and locations for players
         run: python scripts/refine_site_data.py
+      - name: Hide moves that no Pokemon can learn
+        run: python scripts/audit_move_learnability.py
       - name: Validate the player-facing data
         run: python scripts/validate_site.py
       - if: always()
@@ -79,6 +81,7 @@ jobs:
           cat LOCATION_REPORT.md >> "$GITHUB_STEP_SUMMARY" || true
           cat OFFICIAL_REPORT.md >> "$GITHUB_STEP_SUMMARY" || true
           cat SITE_DATA_REPORT.md >> "$GITHUB_STEP_SUMMARY" || true
+          cat MOVES_LEARNABILITY.md >> "$GITHUB_STEP_SUMMARY" || true
           cat VALIDATE_SITE_REPORT.md >> "$GITHUB_STEP_SUMMARY" || true
       - name: Upload logs and reports
         if: always()
@@ -93,6 +96,7 @@ jobs:
             LOCATION_REPORT.md
             OFFICIAL_REPORT.md
             SITE_DATA_REPORT.md
+            MOVES_LEARNABILITY.md
             VALIDATE_SITE_REPORT.md
       - name: Keep the raw datasets out of the website bundle
         run: |
