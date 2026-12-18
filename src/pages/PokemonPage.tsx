@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { genderText } from '../utils/format';
 import { useJson } from '../site/data';
-import type { AbilityRef, Enc, Evo, FormRef, MoveRow, Names, Species } from '../site/types';
+import type { AbilityRef, Enc, Evo, FormRef, MoveRow, Names, Species, TmRow } from '../site/types';
 import { Async, Crumbs, FORM_LABEL, REGIONS, Sel, SpeciesLink, TypeBadges, dash, fmt, levels, pct, todText } from '../site/ui';
 const STATS = ['HP', 'Attack', 'Defense', 'Sp. Atk', 'Sp. Def', 'Speed'];
 function evoText(e: Evo): string {
@@ -166,6 +166,8 @@ return (
 }
 function View({ s, names, moves }: { s: Species; names: Names; moves: Record<string, MoveRow> }) {
 const [filter, setFilter] = useState('');
+const tmData = useJson<TmRow[]>('tms.json');
+const tmOf: Record<string, string> = tmData.status === 'ready' ? Object.fromEntries(tmData.data.map((r) => [r.move, r.id])) : {};
 const links = (keys: string[]) => keys.map((x, i) => <span key={x + i}>{i > 0 && ', '}<SpeciesLink k={x} names={names} /></span>);
 const byRegion = new Map<string, Enc[]>();
 for (const e of s.enc) {
@@ -304,7 +306,10 @@ Filter moves
 </div>
 <ul className="chips">
 {teach.map((mk) => (
-<li key={mk}>{mvLink(mk)}</li>
+<li key={mk}>
+{mvLink(mk)}
+{tmOf[mk] ? <a className="tag" href={'#/tms-and-hms?q=' + tmOf[mk]}>{tmOf[mk]}</a> : null}
+</li>
 ))}
 </ul>
 </>

@@ -241,8 +241,12 @@ def where(mid):
     toks = [t for t in mid[4:].split('_') if t not in ('HNS', 'SINNOH', 'FRLG')]
     floors = [t for t in toks if re.fullmatch('B?\\d+F', t)]
     words = [t for t in toks if t not in floors]
-    nt = re.sub('[^A-Za-z0-9]+', ' ', base or '').upper().split()
-    rest = words[len(nt):] if base and words[:len(nt)] == nt else words if not base else []
+    bkey = re.sub('[^A-Za-z0-9]+', '', base or '').upper()
+    acc, k_ = ('', 0)
+    while base and k_ < len(words) and (len(acc) < len(bkey)):
+        acc += words[k_]
+        k_ += 1
+    rest = words[k_:] if base and acc == bkey else words if not base else []
     fixed = []
     for i, w in enumerate(rest):
         w = w.capitalize()
@@ -258,8 +262,8 @@ def where(mid):
         name, sub = (rest_txt, ' '.join(floors))
     elif pl or not rest:
         name, sub = (base, ' '.join(([rest_txt] if rest_txt else []) + floors))
-    elif rest[0].capitalize() in place_words:
-        name, sub = (re.sub('\\s+(City|Town)$', '', base) + ' ' + rest_txt, ' '.join(floors))
+    elif any((w.capitalize() in place_words for w in rest)):
+        name, sub = (rest_txt if re.match('Route\\s*\\d+', base) else re.sub('\\s+(City|Town)$', '', base) + ' ' + rest_txt, ' '.join(floors))
     else:
         name, sub = (base, ' '.join([rest_txt] + floors))
     return {'region': region or 'Other', 'place': name.strip(), 'sub': sub.strip(), 'link': slug}
@@ -274,13 +278,28 @@ for dn, mj in maps.items():
             if off_flag(e.get('flag')):
                 dis_events += 1
             else:
-                recs.append((mach[it], map_id[dn], 'pickup', None, None, '', e.get('flag')))
+                recs.append((mach[it], map_id[dn], 'pickup', None, None, '', ''))
     for e in mj.get('bg_events', []):
         if e.get('type') == 'hidden_item' and e.get('item') in mach:
             if off_flag(e.get('flag')):
                 dis_events += 1
             else:
-                recs.append((mach[e['item']], map_id[dn], 'hidden', None, None, '', e.get('flag')))
+                recs.append((mach[e['item']], map_id[dn], 'hidden', None, None, '', ''))
+GENERIC = {'BOY', 'GIRL', 'MAN', 'WOMAN', 'NURSE', 'FISHERMAN', 'BEAUTY', 'GENTLEMAN', 'HIKER', 'CAMPER', 'PICNICKER', 'SAILOR', 'SCIENTIST', 'CLERK', 'WORKER', 'POKEFAN', 'EXPERT', 'MANIAC', 'PSYCHIC', 'LASS', 'YOUNGSTER', 'OLD', 'KIMONO', 'BLACKBELT', 'RICH', 'TUBER', 'SWIMMER', 'COOLTRAINER', 'NINJA', 'TWIN', 'BIRDKEEPER', 'COLLECTOR', 'GAMER', 'SCHOOL', 'ARTIST', 'TEACHER', 'ROCKET', 'AQUA', 'MAGMA', 'GRUNT', 'MART', 'BIKER', 'BUG', 'CHEF', 'COOK', 'DOCTOR', 'DAYCARE', 'SHOPKEEPER', 'POLICE', 'GUITARIST', 'FAT', 'LITTLE', 'LEADER', 'ITEM', 'BALL', 'NPC'}
+
+def npc_for(n, dn):
+    seen, q = ({n}, [n])
+    while q:
+        x = q.pop()
+        for e in maps[dn].get('object_events', []):
+            if e.get('script') == x:
+                m = re.fullmatch('OBJ_EVENT_GFX_([A-Z]+)', e.get('graphics_id') or '')
+                return m.group(1).capitalize() if m and m.group(1) not in GENERIC else ''
+        for p in parents.get(x, ()):
+            if p not in seen:
+                seen.add(p)
+                q.append(p)
+    return ''
 cond = collections.defaultdict(set)
 ignored = 0
 for n, l in labels.items():
@@ -349,17 +368,18 @@ for n, l in labels.items():
         groups_ = [(org, note)]
         pl_ = [p for p in parents.get(n, ()) if p in reach]
         guarded = [p for p in pl_ if re.search('checkitem\\s+%s\\b' % t, labels[p]['text'])]
+        sets_flag = bool(re.search('setflag\\s+FLAG_\\w*(?:RECEIVED|GOT)\\w*', below))
         if kind == 'gift' and guarded:
             plain = [p for p in pl_ if p not in guarded]
-            rec_maps = set().union(*(origin(p) for p in guarded))
             if labels[n]['map']:
-                orig_maps = org if plain else set()
+                cross = set().union(*(origin(p) for p in guarded)) - org
+                own = not sets_flag and (not plain)
+                groups_ = [(set() if own else org, note), (cross | (org if own else set()), 'Recovery')]
             else:
-                orig_maps = set().union(*(origin(p) for p in plain)) if plain else set()
-            groups_ = [(orig_maps, note), (rec_maps, 'Recovery')]
+                groups_ = [(set().union(*(origin(p) for p in plain)) if plain else set(), note), (set().union(*(origin(p) for p in guarded)), 'Recovery')]
         for gm, gnote in groups_:
             for dn in gm:
-                recs.append((mach[t], map_id.get(dn), kind, pr, coins, gnote, None))
+                recs.append((mach[t], map_id.get(dn), kind, pr, coins, gnote, npc_for(n, dn) if kind == 'gift' else ''))
                 for a in anc:
                     for f in re.findall('(?:goto_if_(?:un)?set|call_if_(?:un)?set)\\s+(FLAG_\\w+)', a):
                         cond[mach[t], n].add(f)
@@ -375,7 +395,7 @@ for mid, mp, kind, pr, coins, note, flag in recs:
     if key in out[mid]:
         dup += 1
         continue
-    out[mid][key] = {'region': w['region'], 'place': w['place'], 'sub': w['sub'], 'link': w['link'], 'how': kind, 'price': pr, 'coins': coins, 'note': note}
+    out[mid][key] = {'region': w['region'], 'place': w['place'], 'sub': w['sub'], 'link': w['link'], 'how': kind, 'price': pr, 'coins': coins, 'note': note, 'npc': flag or ''}
 for mid in out:
     if any((v['note'] == 'Recovery' for v in out[mid].values())):
         for v in out[mid].values():
@@ -385,7 +405,7 @@ ROWS = []
 for mid, mm in machines.items():
     by = collections.OrderedDict()
     for v in out[mid].values():
-        by.setdefault(v['region'], []).append({k: v[k] for k in ('place', 'sub', 'link', 'how', 'price', 'coins', 'note')})
+        by.setdefault(v['region'], []).append({k: v[k] for k in ('place', 'sub', 'link', 'how', 'price', 'coins', 'note', 'npc')})
     regs = sorted(by, key=lambda r: ['Hoenn', 'Kanto', 'Sevii Islands', 'Johto', 'Sinnoh', 'Other'].index(r) if r in ['Hoenn', 'Kanto', 'Sevii Islands', 'Johto', 'Sinnoh', 'Other'] else 9)
     ROWS.append({'id': mid, 'kind': mm['kind'], 'num': mm['num'], 'move': mm['move'], 'pp': mm['pp'], 'regions': [{'region': r, 'entries': by[r]} for r in regs]})
 (site / 'tms.json').write_text(json.dumps(ROWS, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')

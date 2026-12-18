@@ -27,3 +27,5 @@ export type PlaceTable = { method: string; rod: string | null; tods: string[]; p
 export type PlaceArea = { labels: string[]; tables: PlaceTable[] };
 export type PlaceFile = { id: string; n: string; region: string; cat: string | null; summary: Array<{ k: string; m: string[]; post_only: boolean }>; areas: PlaceArea[] };
 export type Names = Record<string, string>;
+export type TmEntry = { place: string; sub: string; link: string | null; how: string; price: number | null; coins: number | null; note: string; npc: string };
+export type TmRow = { id: string; kind: string; num: number; move: string; pp: number | null; regions: Array<{ region: string; entries: TmEntry[] }> };
