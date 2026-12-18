@@ -1,0 +1,247 @@
+import collections, json, pathlib, re, sys
+root = pathlib.Path(__file__).resolve().parent.parent
+UP = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else root / '.upstream'
+site = root / 'public' / 'data' / 'site'
+rd = lambda p: json.loads(p.read_text(encoding='utf-8'))
+txt = lambda p: p.read_text(encoding='utf-8', errors='replace') if p.exists() else ''
+strip_c = lambda s: re.sub('/\\*.*?\\*/|//[^\\n]*', '', s, flags=re.S)
+problems = []
+hdr = strip_c(txt(UP / 'include/constants/tms_hms.h'))
+
+def foreach(name):
+    m = re.search('#define\\s+%s\\(F\\)(.*?)(?:\\n\\s*\\n|\\n#define|\\n#endif)' % name, hdr, re.S)
+    return re.findall('F\\((\\w+)\\)', m.group(1)) if m else []
+tms, hms = (foreach('FOREACH_TM'), foreach('FOREACH_HM'))
+mach, machines = ({}, collections.OrderedDict())
+for kind, names in (('TM', tms), ('HM', hms)):
+    for i, n in enumerate(names, 1):
+        mid = '%s%02d' % (kind, i)
+        machines[mid] = {'id': mid, 'kind': kind, 'num': i, 'move': 'MOVE_' + n, 'item': 'ITEM_%s_%s' % (kind, n)}
+        for tok in ('ITEM_%s_%s' % (kind, n), 'ITEM_%s%02d' % (kind, i), 'ITEM_%s%d' % (kind, i)):
+            mach[tok] = mid
+items_h = txt(UP / 'include/constants/items.h')
+missing_alias = [m for m in machines if not re.search('\\bITEM_%s\\b' % m, items_h)]
+items_src = strip_c(txt(UP / 'src/data/items.h'))
+price = {}
+for m in re.finditer('\\[(ITEM_\\w+)\\]\\s*=\\s*\\{', items_src):
+    seg = items_src[m.end():m.end() + 1500]
+    cut = seg.find('[ITEM_')
+    p = re.search('\\.price\\s*=\\s*(\\d+)', seg[:cut] if cut >= 0 else seg)
+    if p:
+        price[m.group(1)] = int(p.group(1))
+for mid, mm in machines.items():
+    mm['price'] = next((price[t] for t in (mm['item'], 'ITEM_%s%02d' % (mm['kind'], mm['num'])) if t in price), None)
+pp = {}
+mv_files = [UP / 'src/data/moves_info.h'] + sorted((UP / 'src/data').glob('**/moves_info*.h'))
+mv_src = strip_c(''.join((txt(p) for p in dict.fromkeys(mv_files))))
+for m in re.finditer('\\[(MOVE_\\w+)\\]\\s*=\\s*\\{', mv_src):
+    seg = mv_src[m.end():m.end() + 2500]
+    cut = seg.find('[MOVE_')
+    p = re.search('\\.pp\\s*=\\s*(\\d+)', seg[:cut] if cut >= 0 else seg)
+    if p:
+        pp[m.group(1)] = int(p.group(1))
+moves = rd(site / 'moves.json')
+for mm in machines.values():
+    mm['pp'] = pp.get(mm['move'])
+    if mm['move'] not in moves:
+        problems.append(mm['id'] + ' move is not in the move list: ' + mm['move'])
+flag_def = {}
+for p in sorted((UP / 'include/constants').glob('flags*.h')):
+    for m in re.finditer('#define\\s+(FLAG_\\w+)\\s+(\\w+)', strip_c(txt(p))):
+        flag_def[m.group(1)] = m.group(2)
+
+def flag_root(f):
+    seen = set()
+    while f in flag_def and f not in seen:
+        seen.add(f)
+        f = flag_def[f]
+    return f
+OFF = {'FLAG_SYS_POKEMON_GET'}
+off_flag = lambda f: bool(f) and flag_root(f) in OFF
+maps = {}
+for d in sorted((UP / 'data/maps').iterdir()):
+    if (d / 'map.json').exists():
+        maps[d.name] = json.loads(txt(d / 'map.json'))
+listed = set()
+mg = UP / 'data/maps/map_groups.json'
+if mg.exists():
+    for k, v in json.loads(txt(mg)).items():
+        if k != 'group_order' and isinstance(v, list):
+            listed.update(v)
+if not listed:
+    listed = set(maps)
+    problems.append('map_groups.json not read; all maps assumed in the game')
+inc_re = re.compile('\\.include\\s+"([^"]+)"')
+included, todo = (set(), ['data/event_scripts.s'])
+while todo:
+    f = todo.pop()
+    for i in inc_re.findall(txt(UP / f)):
+        if i not in included:
+            included.add(i)
+            todo.append(i)
+if not included:
+    problems.append('event_scripts.s includes not read; all script files assumed in the game')
+labels, skipped_files = ({}, [])
+lab_re = re.compile('^([A-Za-z_]\\w*):{1,2}(?:\\s|$)')
+files = [(p, d.name) for d in sorted((UP / 'data/maps').iterdir()) for p in [d / 'scripts.inc'] if p.exists() and d.name in listed]
+files += [(p, None) for p in sorted((UP / 'data/scripts').glob('**/*.inc'))]
+for p, mapdir in files:
+    rel = str(p.relative_to(UP)).replace('\\', '/')
+    if included and rel not in included:
+        skipped_files.append(rel)
+        continue
+    cur = None
+    for line in txt(p).splitlines():
+        m = lab_re.match(line)
+        if m:
+            cur = m.group(1)
+            labels[cur] = {'file': rel, 'map': mapdir, 'body': []}
+        elif cur:
+            labels[cur]['body'].append(line.split('@')[0])
+tok = re.compile('[A-Za-z_]\\w*')
+parents = collections.defaultdict(set)
+for n, l in labels.items():
+    l['text'] = '\n'.join(l['body'])
+    for t in set(tok.findall(l['text'])):
+        if t in labels and t != n:
+            parents[t].add(n)
+roots = collections.defaultdict(set)
+dis_events = 0
+for dn, mj in maps.items():
+    if dn not in listed:
+        continue
+    if dn + '_MapScripts' in labels:
+        roots[dn + '_MapScripts'].add(dn)
+    for key in ('object_events', 'coord_events', 'bg_events'):
+        for e in mj.get(key, []):
+            s = e.get('script')
+            if s in labels:
+                if off_flag(e.get('flag')):
+                    dis_events += 1
+                else:
+                    roots[s].add(dn)
+c_refs = set()
+for p in sorted((UP / 'src').glob('**/*.c')):
+    c_refs.update((t for t in set(tok.findall(txt(p))) if t in labels))
+reach, queue = (set(), list(roots) + list(c_refs))
+while queue:
+    n = queue.pop()
+    if n in reach:
+        continue
+    reach.add(n)
+    queue.extend((t for t in set(tok.findall(labels[n]['text'])) if t in labels))
+memo = {}
+
+def origin(n, stack=()):
+    if n in memo:
+        return memo[n]
+    if labels[n]['map']:
+        r = {labels[n]['map']}
+    else:
+        r = set(roots.get(n, ()))
+        for p in parents.get(n, ()):
+            if p in reach and p not in stack:
+                r |= origin(p, stack + (n,))
+    memo[n] = r
+    return r
+locs = {l['id']: l for l in rd(site / 'locations.json')['locations']}
+map_place = rd(site / 'map_index.json')
+places = {p['id']: p for p in rd(site / 'places.json')['places']}
+
+def where(mid):
+    l = locs.get(mid, {})
+    slug = map_place.get(mid)
+    pl = places.get(slug) if slug else None
+    region = l.get('region') or (pl or {}).get('region')
+    if not region:
+        region = 'Sinnoh' if mid.endswith('_SINNOH') else 'Johto' if mid.endswith('_HNS') else None
+    name = (pl or {}).get('n') or l.get('n')
+    if not name:
+        name = ' '.join((w.capitalize() for w in mid[4:].split('_')))
+    sub = ' '.join((t for t in mid[4:].split('_') if re.fullmatch('B?\\d+F', t)))
+    return {'region': region or 'Other', 'place': name, 'sub': sub, 'link': slug}
+map_id = {dn: mj.get('id') for dn, mj in maps.items()}
+recs, unclassified, unreachable, ambiguous = ([], [], [], [])
+for dn, mj in maps.items():
+    if dn not in listed:
+        continue
+    for e in mj.get('object_events', []):
+        it = e.get('trainer_sight_or_berry_tree_id')
+        if it in mach and 'FindItem' in str(e.get('script')):
+            if off_flag(e.get('flag')):
+                dis_events += 1
+            else:
+                recs.append((mach[it], map_id[dn], 'pickup', None, None, '', e.get('flag')))
+    for e in mj.get('bg_events', []):
+        if e.get('type') == 'hidden_item' and e.get('item') in mach:
+            if off_flag(e.get('flag')):
+                dis_events += 1
+            else:
+                recs.append((mach[e['item']], map_id[dn], 'hidden', None, None, '', e.get('flag')))
+cond = collections.defaultdict(set)
+for n, l in labels.items():
+    hits = [t for t in set(tok.findall(l['text'])) if t in mach]
+    if not hits:
+        continue
+    if n not in reach:
+        unreachable.extend(((mach[t], n, l['file']) for t in hits))
+        continue
+    org = origin(n)
+    if not org or len(org) > 3:
+        ambiguous.append((n, l['file'], sorted(org)[:4]))
+        continue
+    body = l['text']
+    anc = [body] + [labels[p]['text'] for p in parents.get(n, ()) if p in reach]
+    badge = any((re.search('setflag\\s+FLAG_BADGE\\d+_GET', a) for a in anc))
+    for t in hits:
+        kind = None
+        if re.search('(?:giveitem|giveitem_msg|giveitem_std)\\w*\\s+%s\\b' % t, body):
+            kind, note = ('gift', 'Gym Leader reward' if badge else '')
+        elif re.search('finditem\\s+%s\\b' % t, body):
+            kind, note = ('pickup', '')
+        elif re.search('\\.2byte\\s+%s\\b' % t, body):
+            kind, note = ('shop', '')
+        elif re.search('setvar\\s+VAR_TEMP_1\\s*,\\s*%s\\b' % t, body) and re.search('setvar\\s+VAR_TEMP_2\\s*,\\s*(\\d+)', body):
+            kind, note = ('coins', '')
+        if not kind:
+            unclassified.append((mach[t], n, l['file']))
+            continue
+        coins = int(re.search('setvar\\s+VAR_TEMP_2\\s*,\\s*(\\d+)', body).group(1)) if kind == 'coins' else None
+        pr = machines[mach[t]]['price'] if kind == 'shop' else None
+        for dn in org:
+            recs.append((mach[t], map_id.get(dn), kind, pr, coins, note, None))
+            for a in anc:
+                for f in re.findall('(?:goto_if_(?:un)?set|call_if_(?:un)?set)\\s+(FLAG_\\w+)', a):
+                    cond[mach[t], n].add(f)
+dup = 0
+out = {mid: collections.OrderedDict() for mid in machines}
+unresolved_map = []
+for mid, mp, kind, pr, coins, note, flag in recs:
+    if not mp:
+        unresolved_map.append(mid)
+        continue
+    w = where(mp)
+    key = (w['region'], w['place'], w['sub'], kind, pr, coins, note)
+    if key in out[mid]:
+        dup += 1
+        continue
+    out[mid][key] = {'region': w['region'], 'place': w['place'], 'sub': w['sub'], 'link': w['link'], 'how': kind, 'price': pr, 'coins': coins, 'note': note}
+ROWS = []
+for mid, mm in machines.items():
+    by = collections.OrderedDict()
+    for v in out[mid].values():
+        by.setdefault(v['region'], []).append({k: v[k] for k in ('place', 'sub', 'link', 'how', 'price', 'coins', 'note')})
+    regs = sorted(by, key=lambda r: ['Hoenn', 'Kanto', 'Sevii Islands', 'Johto', 'Sinnoh', 'Other'].index(r) if r in ['Hoenn', 'Kanto', 'Sevii Islands', 'Johto', 'Sinnoh', 'Other'] else 9)
+    ROWS.append({'id': mid, 'kind': mm['kind'], 'num': mm['num'], 'move': mm['move'], 'pp': mm['pp'], 'regions': [{'region': r, 'entries': by[r]} for r in regs]})
+(site / 'tms.json').write_text(json.dumps(ROWS, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
+cnt = lambda lst: len(lst)
+no_loc = [r['id'] for r in ROWS if not r['regions']]
+hows = collections.Counter((v['how'] for mid in out for v in out[mid].values()))
+L = ['', '## TMs and HMs', '- TMs found: %d, HMs found: %d' % (len(tms), len(hms)), '- Numeric item names missing from items.h: %s' % (missing_alias[:6] or 'none'), '- Acquisition records: %s; duplicates removed: %d; disabled events skipped: %d' % (dict(hows), dup, dis_events), '- Machines without any acquisition record (%d): %s' % (len(no_loc), no_loc), '- Records without a map: %d; script files not included by the game: %d; labels reachable only from C code: %d' % (len(unresolved_map), len(skipped_files), len(c_refs)), '- Prices missing for machines: %d; PP missing: %d' % (sum((1 for m in machines.values() if m['price'] is None)), sum((1 for m in machines.values() if m['pp'] is None))), '- Unreachable TM/HM scripts (%d): %s' % (len(unreachable), json.dumps(unreachable[:25])), '- Unclassified TM/HM mentions (%d): %s' % (len(unclassified), json.dumps(unclassified[:25])), '- Scripts with unclear location (%d): %s' % (len(ambiguous), json.dumps(ambiguous[:15]))]
+for mid in ['TM13', 'TM26', 'TM35', 'TM51', 'TM54', 'TM70', 'TM76', 'TM93'] + [m for m in machines if m.startswith('HM')]:
+    if mid in machines:
+        r = next((x for x in ROWS if x['id'] == mid))
+        L.append('- %s %s PP %s price %s: %s' % (mid, machines[mid]['move'], machines[mid]['pp'], machines[mid]['price'], json.dumps([(g['region'], [(e['place'], e['sub'], e['how'], e['price'], e['coins'], e['note']) for e in g['entries']]) for g in r['regions']])))
+L += ['- Problem: ' + p for p in problems]
+(root / 'TM_REPORT.md').write_text('\n'.join(L) + '\n', encoding='utf-8')
+print('\n'.join(L))
