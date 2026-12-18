@@ -91,7 +91,9 @@ for k, d in details.items():
 WORD = {'Mega Evolution': ('Mega', 'MEGA'), 'Gigantamax': ('Gigantamax', 'GMAX'), 'Primal Reversion': ('Primal', 'PRIMAL'), 'Ultra Burst': ('Ultra', 'ULTRA'), 'Terastal form': ('Terastal', 'TERA'), 'Totem form': ('Totem', 'TOTEM')}
 REGION = {'ALOLA': 'Alolan', 'GALAR': 'Galarian', 'HISUI': 'Hisuian', 'PALDEA': 'Paldean'}
 SPECIAL = {'M': 'Male', 'F': 'Female'}
-title = lambda toks: ' '.join((SPECIAL.get(t, t) if len(t) <= 1 else t.capitalize() for t in toks))
+
+def title(toks, gender=False):
+    return ' '.join(((SPECIAL.get(t, t) if gender else t) if len(t) <= 1 else t.capitalize() for t in toks))
 groups = collections.defaultdict(list)
 for k, d in details.items():
     if d.get('num'):
@@ -102,13 +104,18 @@ for num, ks in groups.items():
     pre = os.path.commonprefix(toks) if len(ks) > 1 else None
     for kk, t in zip(ks, toks):
         suffix[kk] = t[len(pre):] if pre else None
+gender_nums = set()
+for num, ks in groups.items():
+    singles = {suffix[kk][0] for kk in ks if suffix.get(kk) and len(suffix[kk]) == 1 and (len(suffix[kk][0]) == 1)}
+    if singles and singles <= {'M', 'F'}:
+        gender_nums.add(num)
 
 def display(k, d, full=False):
     n, rest = (d['n'], suffix.get(k))
     if not rest:
         return n
     if full:
-        return n + ' (' + title(rest) + ')'
+        return n + ' (' + title(rest, d.get('num') in gender_nums) + ')'
     words, rest = ([], list(rest))
     word = WORD.get(d.get('form_note') or '')
     if word and d.get('form') in ('transformation', 'special'):
@@ -123,7 +130,24 @@ def display(k, d, full=False):
     out = ' '.join(words + [n])
     if words[:1] == ['Mega'] and rest and all((t in ('X', 'Y', 'Z') for t in rest)):
         return out + ' ' + ' '.join(rest)
-    return out + (' (' + title(rest) + ')' if rest else '')
+    return out + (' (' + title(rest, d.get('num') in gender_nums) + ')' if rest else '')
+
+def form_label(k, d):
+    rest = suffix.get(k)
+    if not rest:
+        return ''
+    words, rest = ([], list(rest))
+    word = WORD.get(d.get('form_note') or '')
+    if word and d.get('form') in ('transformation', 'special'):
+        words.append(word[0])
+        if word[1] in rest:
+            rest.remove(word[1])
+    for t in list(rest):
+        if t in REGION:
+            words.append(REGION[t])
+            rest.remove(t)
+    tail = title(rest, d.get('num') in gender_nums) if rest else ''
+    return ' '.join(words + ([tail] if tail else []))
 dn = {k: display(k, d) for k, d in details.items()}
 dup = collections.Counter(dn.values())
 for k in details:
@@ -134,28 +158,22 @@ if shared:
     warnings.append(str(len(shared)) + ' display names are shared by several records, e.g. ' + json.dumps(shared[:8]))
 GEN = [(1, 151), (152, 251), (252, 386), (387, 493), (494, 649), (650, 721), (722, 809), (810, 905), (906, 1025)]
 gen_of = lambda n: next((g for g, (a, b) in enumerate(GEN, 1) if a <= (n or 0) <= b), None)
-base_of = {}
-for k, d in details.items():
-    if d['form'] != 'transformation' or not d.get('num'):
-        continue
-    cands = {x for x in groups[d['num']] if details[x]['form'] != 'transformation'}
-    toks = k.split('_')
-    for cut in range(len(toks) - 1, 1, -1):
-        cand = '_'.join(toks[:cut])
-        if cand in cands:
-            base_of[k] = cand
-            break
+main_of, members = ({}, {})
+order_cls = {'Mega Evolution': 0, 'Primal Reversion': 1, 'Ultra Burst': 2, 'Terastal form': 3, 'Gigantamax': 4}
+for num, ks in groups.items():
+    pre = os.path.commonprefix([kk[len('SPECIES_'):].split('_') for kk in ks]) if len(ks) > 1 else []
+    base_key = 'SPECIES_' + '_'.join(pre) if pre else None
+    if base_key in ks:
+        main = base_key
     else:
-        if cands:
-            base_of[k] = min(cands, key=lambda x: (len(x), x))
-        else:
-            warnings.append(k + ': no base Pokemon with the same Dex number, the entry stays listed on its own')
-members = collections.defaultdict(list)
-for k, b in base_of.items():
-    members[b].append(k)
-ORDER = {'Mega Evolution': 0, 'Primal Reversion': 1, 'Ultra Burst': 2, 'Terastal form': 3, 'Gigantamax': 4}
-for b, ks in members.items():
-    ks.sort(key=lambda x: (ORDER.get(details[x]['form_note'], 9), x))
+        main = sorted(ks, key=lambda x: (details[x]['form'] == 'transformation', details[x]['form'] != 'regular', not details[x]['official'], len(x), x))[0]
+    others = sorted((x for x in ks if x != main), key=lambda x: (details[x]['form'] == 'transformation', details[x]['form'] == 'special', order_cls.get(details[x]['form_note'], 9), x))
+    members[main] = [main] + others
+    for x in others:
+        main_of[x] = main
+for k, d in details.items():
+    if not d.get('num'):
+        members[k] = [k]
 ascii_up = lambda s: re.sub('[^A-Za-z0-9]+', ' ', unicodedata.normalize('NFKD', s).encode('ascii', 'ignore').decode()).upper().split()
 loc_file = rd(site / 'locations.json')
 loc_by = {l['id']: l for l in loc_file['locations']}
@@ -247,40 +265,46 @@ if any((p['region'] == 'Other' for p in places)):
 places.sort(key=lambda p: (order.index(p['region']), p['n']))
 wr(site / 'places.json', {'regions': order, 'places': places})
 wr(site / 'map_index.json', {k: v['place'] for k, v in map_index.items()})
-hidden = set(base_of)
-listing, all_forms = ([], collections.Counter())
+hidden = set(main_of)
+rows_by = {r['k']: r for r in index}
+listing, all_forms, dup_labels = ([], collections.Counter(), [])
 for r in index:
     k = r['k']
     d = details[k]
     d['dn'] = dn[k]
     d['g'] = gen_of(d.get('num'))
-    if k in base_of:
-        d['base'] = base_of[k]
+    if k in main_of:
+        d['base'] = main_of[k]
     if k in members:
-        d['forms'] = [{'k': x, 'dn': dn[x], 'note': details[x]['form_note']} for x in members[k]]
+        d['forms'] = [{'k': x, 'label': form_label(x, details[x]) or ('Regular' if x == k else 'Alternate form'), 'dn': dn[x], 'note': details[x]['form_note']} for x in members[k]]
+        lbls = [f['label'] for f in d['forms']]
+        if len(set(lbls)) != len(lbls):
+            dup_labels.append(k)
     for lst in (d['enc'], d['enc_unread']):
         for e in lst:
             mi = map_index.get(e['map'])
             e['grp'] = mi['place'] if mi else None
             e['sub'] = mi['sub'] if mi else ''
     all_forms[d['form']] += 1
-    r['dn'], r['g'], r['f'], r['a'] = (d['dn'], d['g'], d['form'], d['acq'])
-    if k in members:
-        fx = [details[x] for x in members[k]]
-        r['xt'] = sorted({t for f in fx for t in f['t']} - set(r['t']))
-        r['xab'] = sorted({a['k'] for f in fx for a in f['abilities']} - set(r['ab']) - set(r['ha']))
-        r['fm'] = [dn[x] for x in members[k]]
     wr(site / 'species' / (k + '.json'), d)
-    if k not in hidden:
-        listing.append(r)
+    if k in hidden:
+        continue
+    fx = [details[x] for x in members[k]]
+    r['dn'], r['g'], r['f'] = (d['n'], d['g'], d['form'])
+    r['xt'] = sorted({t for f in fx for t in f['t']} - set(r['t']))
+    r['fm'] = [dn[x] for x in members[k] if x != k]
+    r['r'] = sorted({reg for x in members[k] for reg in rows_by[x]['r']})
+    r['a'] = list(dict.fromkeys((a2 for f in fx for a2 in f['acq'] if a2 != 'battle_transformation' or f is d)))
+    listing.append(r)
+listing.sort(key=lambda r: (r['num'] or 99999, r['k']))
 wr(site / 'species_index.json', listing)
-wr(site / 'transformations.json', {k: {'base': b, 'dn': dn[k], 'note': details[k]['form_note']} for k, b in base_of.items()})
-wr(site / 'names.json', {r['k']: r['dn'] for r in index})
+wr(site / 'form_index.json', {k: {'base': b, 'label': next((f['label'] for f in details[b]['forms'] if f['k'] == k)), 'dn': dn[k]} for k, b in main_of.items()})
+wr(site / 'names.json', {k: dn[k] for k in details})
 n_off = sum((1 for r in listing if r.get('o')))
-info['counts'].update({'records': len(index), 'species': len(listing), 'official_species': n_off, 'transformations': len(hidden), 'places': len(places), 'places_by_region': dict(collections.Counter((p['region'] for p in places))), 'forms': dict(all_forms), 'maps_in_database': len(loc_file['locations'])})
+info['counts'].update({'records': len(index), 'species': len(listing), 'official_species': n_off, 'grouped_forms': len(hidden), 'places': len(places), 'places_by_region': dict(collections.Counter((p['region'] for p in places))), 'forms': dict(all_forms), 'maps_in_database': len(loc_file['locations'])})
 info['generations'] = {str(g): c for g, c in sorted(collections.Counter((r['g'] for r in listing if r['g'])).items())}
 wr(site / 'index.json', info)
-L = ['', '## Player-facing data', '- Records in the database: ' + str(len(index)) + '; Pokedex entries listed: ' + str(len(listing)) + '; battle transformations grouped under their base Pokemon: ' + str(len(hidden)), '- Forms reclassified from macro arguments: ' + str(len(reclassified)) + ' ' + json.dumps(reclassified[:8]), '- Entries per generation: ' + json.dumps(info['generations']), '- Examples: ' + json.dumps({k: dn[k] for k in ['SPECIES_CHARIZARD_MEGA_X', 'SPECIES_CHARIZARD_MEGA_Y', 'SPECIES_CHARIZARD_GMAX', 'SPECIES_RATTATA_ALOLA', 'SPECIES_MEOWTH_GALAR', 'SPECIES_GROWLITHE_HISUI', 'SPECIES_GROUDON_PRIMAL'] if k in dn}), '- Charizard forms: ' + json.dumps([dn[x] for x in members.get('SPECIES_CHARIZARD', [])]), '- Maps with files: ' + str(n_maps_all) + ' of ' + str(len(loc_file['locations'])) + ' maps in the database (all kept); maps with usable wild tables: ' + str(len(map_index)), '- Places with wild Pokemon: ' + str(len(places)) + ' ' + json.dumps(info['counts']['places_by_region'])]
+L = ['', '## Player-facing data', '- Records in the database: ' + str(len(index)) + '; Pokedex entries listed: ' + str(len(listing)) + '; alternate forms grouped under their National Dex entry: ' + str(len(hidden)), '- Forms reclassified from macro arguments: ' + str(len(reclassified)) + ' ' + json.dumps(reclassified[:8]), '- Entries per generation: ' + json.dumps(info['generations']), '- Examples: ' + json.dumps({k: dn[k] for k in ['SPECIES_CHARIZARD_MEGA_X', 'SPECIES_CHARIZARD_MEGA_Y', 'SPECIES_CHARIZARD_GMAX', 'SPECIES_RATTATA_ALOLA', 'SPECIES_MEOWTH_GALAR', 'SPECIES_GROWLITHE_HISUI', 'SPECIES_GROUDON_PRIMAL'] if k in dn}), '- Charizard forms: ' + json.dumps([f['label'] for f in details['SPECIES_CHARIZARD']['forms']]) if 'SPECIES_CHARIZARD' in details else '- Charizard not present', '- Largest groups: ' + json.dumps(sorted(((len(v), details[k]['n']) for k, v in members.items()), reverse=True)[:6]), '- Entries with duplicate form labels: ' + str(len(dup_labels)) + ' ' + json.dumps(dup_labels[:6]), '- Maps with files: ' + str(n_maps_all) + ' of ' + str(len(loc_file['locations'])) + ' maps in the database (all kept); maps with usable wild tables: ' + str(len(map_index)), '- Places with wild Pokemon: ' + str(len(places)) + ' ' + json.dumps(info['counts']['places_by_region'])]
 L += ['- Warning: ' + w for w in warnings[:20]]
 rep = root / 'SITE_DATA_REPORT.md'
 rep.write_text((rep.read_text(encoding='utf-8') if rep.exists() else '') + '\n'.join(L) + '\n', encoding='utf-8')

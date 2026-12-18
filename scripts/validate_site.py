@@ -6,37 +6,51 @@ errors, notes = ([], [])
 need = lambda c, m: None if c else errors.append(m)
 index = rd(site / 'species_index.json')
 names = rd(site / 'names.json')
-trans = rd(site / 'transformations.json')
+fidx = rd(site / 'form_index.json')
 places = rd(site / 'places.json')
 map_index = rd(site / 'map_index.json')
 info = rd(site / 'index.json')
 listed = {r['k'] for r in index}
 all_keys = set(names)
+details = {k: rd(site / 'species' / (k + '.json')) for k in all_keys}
+nums = {k: details[k].get('num') or 0 for k in all_keys}
+dex = collections.Counter((nums[r['k']] for r in index if nums[r['k']]))
+need(all((c == 1 for c in dex.values())), 'a National Dex number appears more than once in the directory: ' + json.dumps([n for n, c in dex.items() if c > 1][:8]))
+all_nums = {n for n in nums.values() if n}
+need(set(dex) == all_nums, 'National Dex numbers missing from the directory: ' + json.dumps(sorted(all_nums - set(dex))[:8]))
+no_num = [k for k in all_keys if not nums[k]]
+need(all((k in listed for k in no_num)), 'a record without a National Dex number is not listed')
+need(len(index) == len(all_nums) + len(no_num), 'directory size is not the number of unique Dex numbers plus unnumbered records')
 need(len(index) == info['counts']['species'], 'listed entries differ from index.json')
 need(len(all_keys) == info['counts']['records'], 'name count differs from the record count')
-need(all((r.get('dn') for r in index)), 'an entry has no display name')
+need(all((r.get('dn') for r in index)), 'an entry has no name')
 need(not any((re.search('SPECIES_|MAP_|ABILITY_|MOVE_', v) for v in names.values())), 'a display name contains a raw identifier')
-need(not any((k in listed for k, v in trans.items() if v['base'] in listed)), 'a grouped battle transformation is still listed as an entry')
-need(all((v['base'] in listed for v in trans.values())), 'a transformation points to a base that is not listed')
-need(all((r['f'] != 'transformation' or r['k'] not in trans for r in index)), 'listing contains a grouped transformation')
-need(sum((1 for r in index)) + len(trans) == len(all_keys), 'listed entries plus grouped transformations do not add up to all records')
-gens = collections.Counter((r.get('g') for r in index))
-need(any((g for g in gens)), 'the generation filter has no options')
-notes.append('Entries: %d, grouped transformations: %d, records: %d' % (len(index), len(trans), len(all_keys)))
-notes.append('Generations: ' + json.dumps({str(k): v for k, v in gens.items()}))
+need(not any((re.search('\\(|\\b(Mega|Alolan|Galarian|Hisuian|Paldean|Gigantamax|Primal|Totem)\\b', r['dn']) for r in index)), 'a directory name carries a form suffix')
+need(set(fidx) == all_keys - listed, 'form index does not match the records that are not listed')
 bad = 0
 for r in index:
-    d = rd(site / 'species' / (r['k'] + '.json'))
+    d = details[r['k']]
+    if r['k'] not in [f['k'] for f in d.get('forms', [])]:
+        bad += 1
     for f in d.get('forms', []):
-        if f['k'] not in all_keys or rd(site / 'species' / (f['k'] + '.json')).get('base') != r['k']:
+        if f['k'] not in all_keys or not f['label']:
             bad += 1
-need(bad == 0, 'forms listed on a base Pokemon do not match their records: ' + str(bad))
-ch = site / 'species' / 'SPECIES_CHARIZARD.json'
-if ch.exists():
-    c = rd(ch)
-    labels = [f['dn'] for f in c.get('forms', [])]
+        elif f['k'] != r['k'] and details[f['k']].get('base') != r['k']:
+            bad += 1
+need(bad == 0, 'form lists do not match their records: ' + str(bad))
+reach = {x['k'] for r in index for x in details[r['k']]['forms']}
+need(reach == all_keys, 'records not reachable from a directory entry: ' + str(len(all_keys - reach)))
+need(all((nums[k] == nums[v['base']] for k, v in fidx.items() if nums[k])), 'a grouped form has a different Dex number from its entry')
+need(any((r.get('g') for r in index)), 'no generation is set')
+notes.append('Directory entries: %d, records: %d, forms grouped under an entry: %d, records without a Dex number: %d' % (len(index), len(all_keys), len(fidx), len(no_num)))
+notes.append('Largest groups: ' + json.dumps(sorted(((len(details[r['k']]['forms']), r['dn']) for r in index), reverse=True)[:6]))
+ch = details.get('SPECIES_CHARIZARD')
+if ch:
+    labels = [f['label'] for f in ch['forms']]
     notes.append('Charizard forms: ' + json.dumps(labels))
-    need({'Mega Charizard X', 'Mega Charizard Y', 'Gigantamax Charizard'} <= set(labels), 'Charizard is missing an expected form: ' + json.dumps(labels))
+    need({'Regular', 'Mega X', 'Mega Y', 'Gigantamax'} <= set(labels), 'Charizard is missing an expected form: ' + json.dumps(labels))
+if 'SPECIES_UNOWN_F' in names:
+    need(names['SPECIES_UNOWN_F'] == 'Unown (F)', 'Unown F is named ' + names['SPECIES_UNOWN_F'])
 for r in places['regions']:
     need(any((p['region'] == r for p in places['places'])), 'no places for region ' + r)
 need(not any((re.search('MAP_', p['n']) for p in places['places'])), 'a place name contains a raw map identifier')
@@ -67,7 +81,6 @@ for pl in places['places']:
 need(empty_area == 0, 'places without Pokemon: ' + str(empty_area))
 need(orig == new, 'grouped places do not preserve the encounter tables: %d missing, %d extra' % (len(orig - new), len(new - orig)))
 notes.append('Places: %d, wild-table maps: %d, encounter rows preserved: %d' % (len(places['places']), len(map_index), len(orig)))
-notes.append('Places by region: ' + json.dumps(info['counts'].get('places_by_region')))
 L = ['# Site Validation Report', '', '- Errors: ' + str(len(errors))] + ['- ' + n for n in notes] + ['', '## Errors'] + (['- ' + e for e in errors[:40]] or ['none'])
 (root / 'VALIDATE_SITE_REPORT.md').write_text('\n'.join(L) + '\n', encoding='utf-8')
 print('\n'.join(L))
