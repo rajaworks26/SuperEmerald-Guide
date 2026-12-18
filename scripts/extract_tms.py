@@ -31,15 +31,81 @@ for m in re.finditer('\\[(ITEM_\\w+)\\]\\s*=\\s*\\{', items_src):
         price[m.group(1)] = int(p.group(1))
 for mid, mm in machines.items():
     mm['price'] = next((price[t] for t in (mm['item'], 'ITEM_%s%02d' % (mm['kind'], mm['num'])) if t in price), None)
+defs = {}
+for p in sorted((UP / 'include/config').glob('*.h')) + sorted((UP / 'include/constants').glob('*.h')):
+    for line in strip_c(txt(p)).splitlines():
+        m = re.match('\\s*#\\s*define\\s+([A-Za-z_]\\w*)\\s+(\\S.*?)\\s*$', line)
+        if m and m.group(1) not in defs:
+            defs[m.group(1)] = m.group(2)
+
+def ev(expr, depth=0):
+    if depth > 14:
+        raise ValueError(expr)
+    e = expr.strip()
+    if '?' in e:
+        c, rest = e.split('?', 1)
+        a, b = rest.rsplit(':', 1)
+        return ev(a, depth + 1) if ev(c, depth + 1) else ev(b, depth + 1)
+    e = re.sub('defined\\s*\\(?\\s*(\\w+)\\s*\\)?', lambda m: '1' if m.group(1) in defs else '0', e)
+    e = e.replace('&&', ' and ').replace('||', ' or ')
+    e = re.sub('!(?!=)', ' not ', e)
+
+    def sub(m):
+        t = m.group(0)
+        if t in ('and', 'or', 'not'):
+            return t
+        if t in defs:
+            return '(%d)' % ev(defs[t], depth + 1)
+        raise ValueError(t)
+    e = re.sub('(?<![\\w])[A-Za-z_]\\w*', sub, e)
+    return int(eval(e, {'__builtins__': {}}, {}))
+unresolved_cond = []
+
+def safe(rest):
+    try:
+        return bool(ev(rest))
+    except Exception:
+        unresolved_cond.append(rest.strip()[:60])
+        return False
+
+def preprocess(src):
+    out, stack, active = ([], [], True)
+    for line in src.splitlines():
+        m = re.match('\\s*#\\s*(if|ifdef|ifndef|elif|else|endif)\\b(.*)', line)
+        if not m:
+            if active:
+                out.append(line)
+            continue
+        d, rest = m.groups()
+        if d in ('if', 'ifdef', 'ifndef'):
+            c = safe(rest) if d == 'if' else (rest.strip() in defs) == (d == 'ifdef')
+            stack.append([active, c, active and c])
+            active = stack[-1][2]
+        elif d == 'elif' and stack:
+            s = stack[-1]
+            c = not s[1] and safe(rest)
+            s[1], s[2] = (s[1] or c, s[0] and c)
+            active = s[2]
+        elif d == 'else' and stack:
+            s = stack[-1]
+            s[2] = s[0] and (not s[1])
+            s[1] = True
+            active = s[2]
+        elif d == 'endif' and stack:
+            active = stack.pop()[0]
+    return '\n'.join(out)
 pp = {}
 mv_files = [UP / 'src/data/moves_info.h'] + sorted((UP / 'src/data').glob('**/moves_info*.h'))
-mv_src = strip_c(''.join((txt(p) for p in dict.fromkeys(mv_files))))
+mv_src = preprocess(strip_c(''.join((txt(p) for p in dict.fromkeys(mv_files)))))
 for m in re.finditer('\\[(MOVE_\\w+)\\]\\s*=\\s*\\{', mv_src):
     seg = mv_src[m.end():m.end() + 2500]
     cut = seg.find('[MOVE_')
-    p = re.search('\\.pp\\s*=\\s*(\\d+)', seg[:cut] if cut >= 0 else seg)
+    p = re.search('\\.pp\\s*=\\s*([^,\\n}]+)', seg[:cut] if cut >= 0 else seg)
     if p:
-        pp[m.group(1)] = int(p.group(1))
+        try:
+            pp[m.group(1)] = ev(p.group(1))
+        except Exception:
+            unresolved_cond.append(m.group(1) + ' pp ' + p.group(1)[:40])
 moves = rd(site / 'moves.json')
 for mm in machines.values():
     mm['pp'] = pp.get(mm['move'])
@@ -98,6 +164,17 @@ for p, mapdir in files:
             labels[cur] = {'file': rel, 'map': mapdir, 'body': []}
         elif cur:
             labels[cur]['body'].append(line.split('@')[0])
+setc = {}
+for p, _ in files:
+    for line in txt(p).splitlines():
+        m = re.match('\\s*\\.set\\s+(\\w+)\\s*,\\s*(\\w+)', line)
+        if m:
+            setc[m.group(1)] = m.group(2)
+
+def rv(x, d=0):
+    if re.fullmatch('\\d+', x or ''):
+        return int(x)
+    return rv(setc[x], d + 1) if x in setc and d < 8 else None
 tok = re.compile('[A-Za-z_]\\w*')
 parents = collections.defaultdict(set)
 for n, l in labels.items():
@@ -155,11 +232,19 @@ def where(mid):
     region = l.get('region') or (pl or {}).get('region')
     if not region:
         region = 'Sinnoh' if mid.endswith('_SINNOH') else 'Johto' if mid.endswith('_HNS') else None
-    name = (pl or {}).get('n') or l.get('n')
-    if not name:
-        name = ' '.join((w.capitalize() for w in mid[4:].split('_')))
-    sub = ' '.join((t for t in mid[4:].split('_') if re.fullmatch('B?\\d+F', t)))
-    return {'region': region or 'Other', 'place': name, 'sub': sub, 'link': slug}
+    base = (pl or {}).get('n') or l.get('n')
+    toks = [t for t in mid[4:].split('_') if t not in ('HNS', 'SINNOH', 'FRLG')]
+    floors = [t for t in toks if re.fullmatch('B?\\d+F', t)]
+    words = [t for t in toks if t not in floors]
+    if pl:
+        name = base
+    elif base:
+        nt = re.sub('[^A-Za-z0-9]+', ' ', base).upper().split()
+        rest = words[len(nt):] if words[:len(nt)] == nt else []
+        name = re.sub('\\s+(City|Town)$', '', base) + ' ' + ' '.join((w.capitalize() for w in rest)) if rest else base
+    else:
+        name = ' '.join((w.capitalize() for w in words))
+    return {'region': region or 'Other', 'place': name.strip(), 'sub': ' '.join(floors), 'link': slug}
 map_id = {dn: mj.get('id') for dn, mj in maps.items()}
 recs, unclassified, unreachable, ambiguous = ([], [], [], [])
 for dn, mj in maps.items():
@@ -179,12 +264,13 @@ for dn, mj in maps.items():
             else:
                 recs.append((mach[e['item']], map_id[dn], 'hidden', None, None, '', e.get('flag')))
 cond = collections.defaultdict(set)
+ignored = 0
 for n, l in labels.items():
     hits = [t for t in set(tok.findall(l['text'])) if t in mach]
     if not hits:
         continue
     if n not in reach:
-        unreachable.extend(((mach[t], n, l['file']) for t in hits))
+        unreachable.extend(((mach[t], n, l['file'], next((ln.strip()[:70] for ln in l['text'].splitlines() if t in ln), '')) for t in hits))
         continue
     org = origin(n)
     if not org or len(org) > 3:
@@ -193,21 +279,55 @@ for n, l in labels.items():
     body = l['text']
     anc = [body] + [labels[p]['text'] for p in parents.get(n, ()) if p in reach]
     badge = any((re.search('setflag\\s+FLAG_BADGE\\d+_GET', a) for a in anc))
+    sub_text, seen_l, front = ([body], {n}, [n])
+    for _ in range(4):
+        nxt = []
+        for x in front:
+            for t2 in set(tok.findall(labels[x]['text'])):
+                if t2 in labels and t2 not in seen_l:
+                    seen_l.add(t2)
+                    nxt.append(t2)
+                    sub_text.append(labels[t2]['text'])
+        front = nxt
+    below = '\n'.join(sub_text)
     for t in hits:
-        kind = None
-        if re.search('(?:giveitem|giveitem_msg|giveitem_std)\\w*\\s+%s\\b' % t, body):
-            kind, note = ('gift', 'Gym Leader reward' if badge else '')
-        elif re.search('finditem\\s+%s\\b' % t, body):
-            kind, note = ('pickup', '')
-        elif re.search('\\.2byte\\s+%s\\b' % t, body):
-            kind, note = ('shop', '')
-        elif re.search('setvar\\s+VAR_TEMP_1\\s*,\\s*%s\\b' % t, body) and re.search('setvar\\s+VAR_TEMP_2\\s*,\\s*(\\d+)', body):
-            kind, note = ('coins', '')
-        if not kind:
-            unclassified.append((mach[t], n, l['file']))
+        lines_t = [ln for ln in body.splitlines() if re.search('\\b%s\\b' % t, ln)]
+        if all((re.match('\\s*(?:checkitem\\w*|bufferitemname)\\b', ln) for ln in lines_t)):
+            ignored += 1
             continue
-        coins = int(re.search('setvar\\s+VAR_TEMP_2\\s*,\\s*(\\d+)', body).group(1)) if kind == 'coins' else None
-        pr = machines[mach[t]]['price'] if kind == 'shop' else None
+        kind, note, coins, pr = (None, '', None, None)
+        verb = '(?:giveitem\\w*|additem|finditem)\\s+(?:\\w+\\s*,\\s*)?%s\\b' % t
+        trade = re.search('setvar\\s+VAR_\\w+\\s*,\\s*(ITEM_(?!TM|HM)\\w+)', body)
+        if re.search(verb, body):
+            rc = re.search('removecoins\\s+(\\w+)', body)
+            rm = re.search('removemoney\\s+(\\w+)', body)
+            if rc and rv(rc.group(1)) is not None:
+                kind, coins = ('coins', rv(rc.group(1)))
+            elif rm and rv(rm.group(1)) is not None:
+                kind, pr = ('shop', rv(rm.group(1)))
+            elif re.search('finditem\\s+%s\\b' % t, body):
+                kind = 'pickup'
+            else:
+                kind, note = ('gift', 'Gym Leader reward' if badge else '')
+        elif re.search('\\.2byte\\s+%s\\b' % t, body):
+            kind, pr = ('shop', machines[mach[t]]['price'])
+        elif re.search('setvar\\s+VAR_TEMP_1\\s*,\\s*%s\\b' % t, body) and re.search('setvar\\s+VAR_TEMP_2\\s*,\\s*\\w+', body):
+            c = rv(re.search('setvar\\s+VAR_TEMP_2\\s*,\\s*(\\w+)', body).group(1))
+            if c is not None:
+                kind, coins = ('coins', c)
+        else:
+            mv = re.search('setvar\\s+(VAR_\\w+)\\s*,\\s*%s\\b' % t, body)
+            if mv and re.search('(?:additem|giveitem\\w*)\\s+(?:\\w+\\s*,\\s*)?%s\\b' % mv.group(1), below):
+                kind = 'gift'
+                if trade:
+                    note = 'Trade a ' + ' '.join((w.capitalize() for w in trade.group(1)[5:].split('_')))
+            elif re.match('\\s*(?:bufferitemname|setvar)\\b', lines_t[0] if lines_t else '') and re.search('bufferitemname\\s+\\w+\\s*,\\s*%s\\b' % t, body):
+                ignored += 1
+                continue
+        if not kind:
+            unclassified.append((mach[t], n, l['file'], (lines_t[0].strip() if lines_t else '')[:70]))
+            continue
+        pr = pr if kind == 'shop' else None
         for dn in org:
             recs.append((mach[t], map_id.get(dn), kind, pr, coins, note, None))
             for a in anc:
@@ -237,11 +357,12 @@ for mid, mm in machines.items():
 cnt = lambda lst: len(lst)
 no_loc = [r['id'] for r in ROWS if not r['regions']]
 hows = collections.Counter((v['how'] for mid in out for v in out[mid].values()))
-L = ['', '## TMs and HMs', '- TMs found: %d, HMs found: %d' % (len(tms), len(hms)), '- Numeric item names missing from items.h: %s' % (missing_alias[:6] or 'none'), '- Acquisition records: %s; duplicates removed: %d; disabled events skipped: %d' % (dict(hows), dup, dis_events), '- Machines without any acquisition record (%d): %s' % (len(no_loc), no_loc), '- Records without a map: %d; script files not included by the game: %d; labels reachable only from C code: %d' % (len(unresolved_map), len(skipped_files), len(c_refs)), '- Prices missing for machines: %d; PP missing: %d' % (sum((1 for m in machines.values() if m['price'] is None)), sum((1 for m in machines.values() if m['pp'] is None))), '- Unreachable TM/HM scripts (%d): %s' % (len(unreachable), json.dumps(unreachable[:25])), '- Unclassified TM/HM mentions (%d): %s' % (len(unclassified), json.dumps(unclassified[:25])), '- Scripts with unclear location (%d): %s' % (len(ambiguous), json.dumps(ambiguous[:15]))]
+L = ['', '## TMs and HMs', '- TMs found: %d, HMs found: %d' % (len(tms), len(hms)), '- Numeric item names missing from items.h: %s' % (missing_alias[:6] or 'none'), '- Acquisition records: %s; duplicates removed: %d; disabled events skipped: %d' % (dict(hows), dup, dis_events), '- Machines without any acquisition record (%d): %s' % (len(no_loc), no_loc), '- Records without a map: %d; script files not included by the game: %d; labels reachable only from C code: %d' % (len(unresolved_map), len(skipped_files), len(c_refs)), '- Prices missing for machines: %d; PP missing: %d' % (sum((1 for m in machines.values() if m['price'] is None)), sum((1 for m in machines.values() if m['pp'] is None))), '- Unreachable TM/HM scripts (%d): %s' % (len(unreachable), json.dumps(unreachable[:60])), '- Unclassified TM/HM mentions (%d): %s' % (len(unclassified), json.dumps(unclassified[:60])), '- Scripts with unclear location (%d): %s' % (len(ambiguous), json.dumps(ambiguous[:15]))]
 for mid in ['TM13', 'TM26', 'TM35', 'TM51', 'TM54', 'TM70', 'TM76', 'TM93'] + [m for m in machines if m.startswith('HM')]:
     if mid in machines:
         r = next((x for x in ROWS if x['id'] == mid))
         L.append('- %s %s PP %s price %s: %s' % (mid, machines[mid]['move'], machines[mid]['pp'], machines[mid]['price'], json.dumps([(g['region'], [(e['place'], e['sub'], e['how'], e['price'], e['coins'], e['note']) for e in g['entries']]) for g in r['regions']])))
 L += ['- Problem: ' + p for p in problems]
+L.append('- Menu or check mentions ignored: %d; unresolved conditions: %s' % (ignored, json.dumps(unresolved_cond[:10])))
 (root / 'TM_REPORT.md').write_text('\n'.join(L) + '\n', encoding='utf-8')
 print('\n'.join(L))
