@@ -81,6 +81,37 @@ for pl in places['places']:
 need(empty_area == 0, 'places without Pokemon: ' + str(empty_area))
 need(orig == new, 'grouped places do not preserve the encounter tables: %d missing, %d extra' % (len(orig - new), len(new - orig)))
 notes.append('Places: %d, wild-table maps: %d, encounter rows preserved: %d' % (len(places['places']), len(map_index), len(orig)))
+tm = rd(site / 'tms.json')
+expect = {'TM13': 'ICE_BEAM', 'TM26': 'EARTHQUAKE', 'TM35': 'FLAMETHROWER', 'TM51': 'ROOST', 'TM54': 'FALSE_SWIPE', 'TM70': 'DEFOG', 'TM76': 'STEALTH_ROCK', 'TM93': 'TERA_BLAST', 'HM01': 'CUT', 'HM02': 'FLY', 'HM03': 'SURF', 'HM04': 'STRENGTH', 'HM05': 'FLASH', 'HM06': 'ROCK_SMASH', 'HM07': 'WATERFALL', 'HM08': 'DIVE'}
+mvs = rd(site / 'moves.json')
+slugs = {p['id'] for p in places['places']}
+need(len({r['id'] for r in tm}) == len(tm), 'a TM or HM number appears twice')
+need(sum((r['kind'] == 'TM' for r in tm)) == 93, 'the number of TMs is not 93')
+need(sum((r['kind'] == 'HM' for r in tm)) == 8, 'the number of HMs is not 8')
+for k, mv in expect.items():
+    r = next((x for x in tm if x['id'] == k), None)
+    need(r is not None and r['move'] == 'MOVE_' + mv, k + ' does not teach ' + mv)
+need(all((r['move'] in mvs for r in tm)), 'a TM or HM move is missing from the move list')
+need(all((r['pp'] for r in tm)), 'a TM or HM has no PP')
+need(all((r['regions'] for r in tm)), 'a TM or HM has no acquisition location')
+dupes = bad_links = tech = bad_cost = bad_gym = 0
+for r in tm:
+    seen_e = set()
+    for g in r['regions']:
+        for e in g['entries']:
+            key = (g['region'], e['place'], e['sub'], e['how'], e['price'], e['coins'], e['note'])
+            dupes += key in seen_e
+            seen_e.add(key)
+            bad_links += bool(e['link']) and e['link'] not in slugs
+            tech += bool(re.search('MAP_|ITEM_|SPECIES_|FLAG_|EventScript', e['place'] + e['sub'] + e['note']))
+            bad_cost += e['how'] == 'shop' and e['price'] is None or (e['how'] == 'coins' and e['coins'] is None)
+            bad_gym += e['note'] == 'Gym Leader reward' and 'Gym' not in e['place']
+need(dupes == 0, 'duplicate acquisition records: %d' % dupes)
+need(bad_links == 0, 'broken location links in the TM and HM data: %d' % bad_links)
+need(tech == 0, 'internal identifiers in TM and HM locations: %d' % tech)
+need(bad_cost == 0, 'a shop or Game Corner record has no price: %d' % bad_cost)
+need(bad_gym == 0, 'a Gym reward is not in a Gym: %d' % bad_gym)
+notes.append('TMs: %d, HMs: %d, acquisition records: %d' % (sum((r['kind'] == 'TM' for r in tm)), sum((r['kind'] == 'HM' for r in tm)), sum((len(g['entries']) for r in tm for g in r['regions']))))
 L = ['# Site Validation Report', '', '- Errors: ' + str(len(errors))] + ['- ' + n for n in notes] + ['', '## Errors'] + (['- ' + e for e in errors[:40]] or ['none'])
 (root / 'VALIDATE_SITE_REPORT.md').write_text('\n'.join(L) + '\n', encoding='utf-8')
 print('\n'.join(L))

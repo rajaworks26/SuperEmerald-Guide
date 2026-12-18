@@ -31,8 +31,13 @@ for m in re.finditer('\\[(ITEM_\\w+)\\]\\s*=\\s*\\{', items_src):
         price[m.group(1)] = int(p.group(1))
 for mid, mm in machines.items():
     mm['price'] = next((price[t] for t in (mm['item'], 'ITEM_%s%02d' % (mm['kind'], mm['num'])) if t in price), None)
-defs = {}
-for p in sorted((UP / 'include/config').glob('*.h')) + sorted((UP / 'include/constants').glob('*.h')):
+defs = {'TRUE': '1', 'FALSE': '0', 'TESTING': '0'}
+mk = txt(UP / 'Makefile')
+for m in re.finditer('-D(\\w+)(?:=(\\w+))?', mk):
+    defs.setdefault(m.group(1), m.group(2) or '1')
+for m in re.finditer('^(\\w+)\\s*\\??=\\s*(\\d+)\\s*$', mk, re.M):
+    defs.setdefault(m.group(1), m.group(2))
+for p in sorted((UP / 'include/config').glob('*.h')) + sorted((UP / 'include/constants').glob('*.h')) + sorted((UP / 'include/gba').glob('*.h')):
     for line in strip_c(txt(p)).splitlines():
         m = re.match('\\s*#\\s*define\\s+([A-Za-z_]\\w*)\\s+(\\S.*?)\\s*$', line)
         if m and m.group(1) not in defs:
@@ -236,15 +241,28 @@ def where(mid):
     toks = [t for t in mid[4:].split('_') if t not in ('HNS', 'SINNOH', 'FRLG')]
     floors = [t for t in toks if re.fullmatch('B?\\d+F', t)]
     words = [t for t in toks if t not in floors]
-    if pl:
-        name = base
-    elif base:
-        nt = re.sub('[^A-Za-z0-9]+', ' ', base).upper().split()
-        rest = words[len(nt):] if words[:len(nt)] == nt else []
-        name = re.sub('\\s+(City|Town)$', '', base) + ' ' + ' '.join((w.capitalize() for w in rest)) if rest else base
+    nt = re.sub('[^A-Za-z0-9]+', ' ', base or '').upper().split()
+    rest = words[len(nt):] if base and words[:len(nt)] == nt else words if not base else []
+    fixed = []
+    for i, w in enumerate(rest):
+        w = w.capitalize()
+        w = re.sub('^([A-Za-z]+?)(\\d+)$', '\\1 \\2', w)
+        if i + 1 < len(rest) and rest[i + 1] in ('HOUSE', 'HOME') and (len(w) > 3) and w.endswith('s'):
+            w = w[:-1] + "'s"
+        fixed.append(w)
+    rest_txt = ' '.join(fixed)
+    if rest_txt == 'Room' and floors:
+        rest_txt = ''
+    place_words = {'Department', 'Game', 'Gym', 'Pokemon', 'Contest', 'Mart', 'Lab', 'Laboratory', 'Institute', 'Hideout', 'Museum', 'Lighthouse', 'School', 'Hall', 'Center'}
+    if not base:
+        name, sub = (rest_txt, ' '.join(floors))
+    elif pl or not rest:
+        name, sub = (base, ' '.join(([rest_txt] if rest_txt else []) + floors))
+    elif rest[0].capitalize() in place_words:
+        name, sub = (re.sub('\\s+(City|Town)$', '', base) + ' ' + rest_txt, ' '.join(floors))
     else:
-        name = ' '.join((w.capitalize() for w in words))
-    return {'region': region or 'Other', 'place': name.strip(), 'sub': ' '.join(floors), 'link': slug}
+        name, sub = (base, ' '.join([rest_txt] + floors))
+    return {'region': region or 'Other', 'place': name.strip(), 'sub': sub.strip(), 'link': slug}
 map_id = {dn: mj.get('id') for dn, mj in maps.items()}
 recs, unclassified, unreachable, ambiguous = ([], [], [], [])
 for dn, mj in maps.items():
@@ -328,11 +346,23 @@ for n, l in labels.items():
             unclassified.append((mach[t], n, l['file'], (lines_t[0].strip() if lines_t else '')[:70]))
             continue
         pr = pr if kind == 'shop' else None
-        for dn in org:
-            recs.append((mach[t], map_id.get(dn), kind, pr, coins, note, None))
-            for a in anc:
-                for f in re.findall('(?:goto_if_(?:un)?set|call_if_(?:un)?set)\\s+(FLAG_\\w+)', a):
-                    cond[mach[t], n].add(f)
+        groups_ = [(org, note)]
+        pl_ = [p for p in parents.get(n, ()) if p in reach]
+        guarded = [p for p in pl_ if re.search('checkitem\\s+%s\\b' % t, labels[p]['text'])]
+        if kind == 'gift' and guarded:
+            plain = [p for p in pl_ if p not in guarded]
+            rec_maps = set().union(*(origin(p) for p in guarded))
+            if labels[n]['map']:
+                orig_maps = org if plain else set()
+            else:
+                orig_maps = set().union(*(origin(p) for p in plain)) if plain else set()
+            groups_ = [(orig_maps, note), (rec_maps, 'Recovery')]
+        for gm, gnote in groups_:
+            for dn in gm:
+                recs.append((mach[t], map_id.get(dn), kind, pr, coins, gnote, None))
+                for a in anc:
+                    for f in re.findall('(?:goto_if_(?:un)?set|call_if_(?:un)?set)\\s+(FLAG_\\w+)', a):
+                        cond[mach[t], n].add(f)
 dup = 0
 out = {mid: collections.OrderedDict() for mid in machines}
 unresolved_map = []
@@ -346,6 +376,11 @@ for mid, mp, kind, pr, coins, note, flag in recs:
         dup += 1
         continue
     out[mid][key] = {'region': w['region'], 'place': w['place'], 'sub': w['sub'], 'link': w['link'], 'how': kind, 'price': pr, 'coins': coins, 'note': note}
+for mid in out:
+    if any((v['note'] == 'Recovery' for v in out[mid].values())):
+        for v in out[mid].values():
+            if v['how'] == 'gift' and (not v['note']):
+                v['note'] = 'Original gift'
 ROWS = []
 for mid, mm in machines.items():
     by = collections.OrderedDict()
