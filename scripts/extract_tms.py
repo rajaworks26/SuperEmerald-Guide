@@ -397,6 +397,14 @@ for mid, mp, kind, pr, coins, note, flag in recs:
         continue
     out[mid][key] = {'region': w['region'], 'place': w['place'], 'sub': w['sub'], 'link': w['link'], 'how': kind, 'price': pr, 'coins': coins, 'note': note, 'npc': flag or ''}
 for mid in out:
+    rich = {(v['region'], v['place'], v['sub']): v for v in out[mid].values() if v['how'] == 'gift' and v['note'] == 'Gym Leader reward'}
+    for key in [k for k, v in out[mid].items() if v['how'] == 'gift' and (not v['note']) and ((v['region'], v['place'], v['sub']) in rich)]:
+        v = out[mid][key]
+        keep = rich[v['region'], v['place'], v['sub']]
+        keep['npc'] = keep['npc'] or v['npc']
+        del out[mid][key]
+        dup += 1
+for mid in out:
     if any((v['note'] == 'Recovery' for v in out[mid].values())):
         for v in out[mid].values():
             if v['how'] == 'gift' and (not v['note']):

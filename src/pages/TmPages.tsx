@@ -33,6 +33,18 @@ return (
 </div>
 );
 }
+export function MovePP({ k }: { k: string }) {
+const d = useJson<TmRow[]>('tms.json');
+if (d.status !== 'ready') return null;
+const row = d.data.find((r) => r.move === k);
+if (!row || row.pp === null) return null;
+return (
+<>
+<dt>PP</dt>
+<dd>{row.pp}</dd>
+</>
+);
+}
 export function MoveMachine({ k }: { k: string }) {
 const d = useJson<TmRow[]>('tms.json');
 if (d.status !== 'ready') return null;

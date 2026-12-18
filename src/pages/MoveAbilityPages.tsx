@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useJson } from '../site/data';
 import type { AbilityRow, MoveLearners, MoveRow, Names } from '../site/types';
 import { Async, Crumbs, Field, Pager, Sel, SpeciesLink, TypeBadges, dash, setQuery } from '../site/ui';
-import { MoveMachine } from './TmPages';
+import { MoveMachine, MovePP } from './TmPages';
 
 const SIZE = 50;
 
@@ -109,8 +109,9 @@ return (
 <dd>{dash(mv.p)}</dd>
 <dt>Accuracy</dt>
 <dd>{dash(mv.a)}</dd>
+<MovePP k={k} />
 </dl>
-<p className="muted">A dash means the value is 0, variable or not extracted. PP and effect text have not been extracted, so they are not shown.</p>
+<p className="muted">A dash means the value is 0, variable or not extracted.</p>
 <MoveMachine k={k} />
 <Async load={learners}>
 {(l) => (
