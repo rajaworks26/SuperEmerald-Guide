@@ -188,6 +188,9 @@ const legends = useLegends();
 const allLegends = legends.status === 'ready' ? legends.data.encounters : [];
 const myLegends = allLegends.filter((x) => x.species === s.k);
 const legendKind = myLegends.some((x) => x.tab === 'roaming') ? 'roaming' : myLegends.some((x) => x.tab === 'static') ? 'static' : 'legendary';
+const fidx = useJson<Record<string, { base: string }>>('form_index.json');
+const groupOf = (k: string): string => (fidx.status === 'ready' ? (fidx.data[k]?.base ?? k) : k);
+const otherForms = Array.from(new Set(allLegends.filter((x) => x.species !== s.k && groupOf(x.species) === groupOf(s.k)).map((x) => x.species)));
 const links = (keys: string[]) => keys.map((x, i) => <span key={x + i}>{i > 0 && ', '}<SpeciesLink k={x} names={names} /></span>);
 const byRegion = new Map<string, Enc[]>();
 for (const e of s.enc) {
@@ -222,7 +225,8 @@ Mega Evolves from <SpeciesLink k={l.base} names={names} /> holding the <a href={
 </p>
 ))}
 {myLegends.length > 0 && <p>Can be met as a {legendKind} Pokémon (see below).</p>}
-{legends.status === 'ready' && myLegends.length === 0 && !wild && s.evo_from.length === 0 && s.form !== 'transformation' && (
+{myLegends.length === 0 && otherForms.length > 0 && <p>This form cannot be met as a legendary or static Pokémon itself. Another form ({links(otherForms)}) can; open that form to see where.</p>}
+{legends.status === 'ready' && myLegends.length === 0 && otherForms.length === 0 && !wild && s.evo_from.length === 0 && s.form !== 'transformation' && (
 <p>How to obtain this Pokémon has not been documented yet. That does not mean it cannot be obtained.</p>
 )}
 </div>

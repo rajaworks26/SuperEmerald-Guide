@@ -160,13 +160,39 @@ GEN = [(1, 151), (152, 251), (252, 386), (387, 493), (494, 649), (650, 721), (72
 gen_of = lambda n: next((g for g, (a, b) in enumerate(GEN, 1) if a <= (n or 0) <= b), None)
 main_of, members = ({}, {})
 order_cls = {'Mega Evolution': 0, 'Primal Reversion': 1, 'Ultra Burst': 2, 'Terastal form': 3, 'Gigantamax': 4}
+no_base = []
+alias_of = {}
+_sh = UP / 'include/constants/species.h'
+if _sh.exists():
+    _st = _sh.read_text(encoding='utf-8', errors='replace')
+    for _m in re.finditer('^\\s*(SPECIES_\\w+)\\s*=\\s*(SPECIES_\\w+)\\s*,', _st, re.M):
+        alias_of[_m.group(1)] = _m.group(2)
+    for _m in re.finditer('^\\s*#\\s*define\\s+(SPECIES_\\w+)\\s+(SPECIES_\\w+)\\s*$', _st, re.M):
+        alias_of.setdefault(_m.group(1), _m.group(2))
+
+def resolve_alias(k, ks):
+    seen = set()
+    while k in alias_of and k not in seen and k not in ks:
+        seen.add(k)
+        k = alias_of[k]
+    return k
+
+def src_pos(x):
+    s = details[x].get('src')
+    return (s.get('file') or '', s.get('line_start') or 10 ** 9) if isinstance(s, dict) else ('', 10 ** 9)
 for num, ks in groups.items():
     pre = os.path.commonprefix([kk[len('SPECIES_'):].split('_') for kk in ks]) if len(ks) > 1 else []
     base_key = 'SPECIES_' + '_'.join(pre) if pre else None
     if base_key in ks:
         main = base_key
     else:
-        main = sorted(ks, key=lambda x: (details[x]['form'] == 'transformation', details[x]['form'] != 'regular', not details[x]['official'], len(x), x))[0]
+        tgt = resolve_alias(base_key, ks) if base_key else None
+        if tgt in ks and details[tgt]['form'] != 'transformation':
+            main, how = tgt, 'alias'
+        else:
+            main, how = sorted(ks, key=lambda x: (details[x]['form'] == 'transformation', details[x]['form'] != 'regular', not details[x]['official'], src_pos(x), len(x), x))[0], 'order'
+        if len(ks) > 1:
+            no_base.append(details[main]['n'] + ' -> ' + main + ' (' + how + ')')
     others = sorted((x for x in ks if x != main), key=lambda x: (details[x]['form'] == 'transformation', details[x]['form'] == 'special', order_cls.get(details[x]['form_note'], 9), x))
     members[main] = [main] + others
     for x in others:
@@ -305,6 +331,7 @@ info['counts'].update({'records': len(index), 'species': len(listing), 'official
 info['generations'] = {str(g): c for g, c in sorted(collections.Counter((r['g'] for r in listing if r['g'])).items())}
 wr(site / 'index.json', info)
 L = ['', '## Player-facing data', '- Records in the database: ' + str(len(index)) + '; Pokedex entries listed: ' + str(len(listing)) + '; alternate forms grouped under their National Dex entry: ' + str(len(hidden)), '- Forms reclassified from macro arguments: ' + str(len(reclassified)) + ' ' + json.dumps(reclassified[:8]), '- Entries per generation: ' + json.dumps(info['generations']), '- Examples: ' + json.dumps({k: dn[k] for k in ['SPECIES_CHARIZARD_MEGA_X', 'SPECIES_CHARIZARD_MEGA_Y', 'SPECIES_CHARIZARD_GMAX', 'SPECIES_RATTATA_ALOLA', 'SPECIES_MEOWTH_GALAR', 'SPECIES_GROWLITHE_HISUI', 'SPECIES_GROUDON_PRIMAL'] if k in dn}), '- Charizard forms: ' + json.dumps([f['label'] for f in details['SPECIES_CHARIZARD']['forms']]) if 'SPECIES_CHARIZARD' in details else '- Charizard not present', '- Largest groups: ' + json.dumps(sorted(((len(v), details[k]['n']) for k, v in members.items()), reverse=True)[:6]), '- Entries with duplicate form labels: ' + str(len(dup_labels)) + ' ' + json.dumps(dup_labels[:6]), '- Maps with files: ' + str(n_maps_all) + ' of ' + str(len(loc_file['locations'])) + ' maps in the database (all kept); maps with usable wild tables: ' + str(len(map_index)), '- Places with wild Pokemon: ' + str(len(places)) + ' ' + json.dumps(info['counts']['places_by_region'])]
+L.append('- Main form chosen where no plain-species record exists (%d; alias = game default-form alias, order = species file order): %s' % (len(no_base), json.dumps(no_base)))
 L += ['- Warning: ' + w for w in warnings[:20]]
 rep = root / 'SITE_DATA_REPORT.md'
 rep.write_text((rep.read_text(encoding='utf-8') if rep.exists() else '') + '\n'.join(L) + '\n', encoding='utf-8')

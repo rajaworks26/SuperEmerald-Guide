@@ -307,6 +307,16 @@ need(sh_ and en_ and sh_['link'] and sh_['link'] == en_['link'], 'Route 224 does
 route224 = sorted(re.sub(r'\s*\(.*?\)', '', rid[i]['name']) for i in by_place.get(sh_['link'] if sh_ else '', []))
 before_n = sum(1 for r in shown if r['old_link'])
 after_n = sum(1 for r in shown if r['link'])
+idx_rows = rd(site / 'species_index.json')
+fidx = rd(site / 'form_index.json') if (site / 'form_index.json').exists() else {}
+grp_of = lambda k: fidx.get(k, {}).get('base', k)
+idx_keys = {r_['k'] for r_ in idx_rows}
+for r in shown:
+    need(grp_of(r['species']) in idx_keys, 'encounter species has no Pokedex entry: %s (%s)' % (r['name'], r['species']))
+lg_groups = {grp_of(r['species']) for r in shown}
+doc_before = sum(1 for r_ in idx_rows if r_['a'])
+doc_after = sum(1 for r_ in idx_rows if r_['a'] or r_['k'] in lg_groups)
+newly = sorted(r_['dn'] for r_ in idx_rows if not r_['a'] and r_['k'] in lg_groups)
 unres = ['%s (%s): %s' % (r['name'], r['where'], r['link_why']) for r in shown if not r['link']]
 (site / 'legendaries.json').write_text(json.dumps({'upstream': doc_commit, 'counts': dict(tabs), 'encounters': pub}, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
 (root / 'logs').mkdir(exist_ok=True)
@@ -325,6 +335,7 @@ L = ['# Legendary and Static Encounters Report', '', '## Source', '- Creator doc
      '- Older shared scripts for Regieleki, Regidrago and Regigigas (label, species, level, other references): %s' % json.dumps(obsolete)]
 L += ['', '## Location links', '- Displayed encounters linked to a location page: before %d, after %d of %d (map-derived: %d, document name: %d, parent location: %d)' % (before_n, after_n, len(shown), sum(r['link_how'] == 'map' for r in shown), sum(r['link_how'] == 'name' for r in shown), sum(r['link_how'] == 'parent' for r in shown)),
       '- Route 224 page lists: %s' % route224, '- Unresolved (%d):' % len(unres)] + ['  - ' + u for u in unres]
+L += ['', '## Pokedex acquisition labels', '- Pokedex entries: %d; with a documented acquisition before the encounter list: %d; after: %d' % (len(idx_rows), doc_before, doc_after), '- Entries still without any documented acquisition: before %d, after %d' % (len(idx_rows) - doc_before, len(idx_rows) - doc_after), '- Entries newly marked as legendary or static (%d): %s' % (len(newly), ', '.join(newly))]
 for k, v in sorted(notes.items()):
     L += ['', '## ' + k[0].upper() + k[1:] + ' (%d)' % len(v)] + ['- ' + x for x in v[:80]]
 L += ['', '## Verification examples']

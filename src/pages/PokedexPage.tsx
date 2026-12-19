@@ -20,7 +20,9 @@ function Table({ rows, abilities, query }: { rows: IndexRow[]; abilities: Record
   const [f, setF] = useState<F>({ q: query.get('q') ?? '', type: query.get('type') ?? '', region: query.get('region') ?? '', sort: query.get('sort') ?? 'num' });
   const [page, setPage] = useState(1);
   const legends = useLegends();
-  const special = new Set(legends.status === 'ready' ? legends.data.encounters.map((e) => e.species) : []);
+  const fidx = useJson<Record<string, { base: string }>>('form_index.json');
+  const groupOf = (k: string): string => (fidx.status === 'ready' ? (fidx.data[k]?.base ?? k) : k);
+  const special = new Set(legends.status === 'ready' ? legends.data.encounters.map((e) => groupOf(e.species)) : []);
   const types = useMemo(() => Array.from(new Set(rows.flatMap((r) => r.t.concat(r.xt ?? [])))).sort(), [rows]);
   const list = useMemo(() => {
     const q = f.q.trim().toLowerCase();
