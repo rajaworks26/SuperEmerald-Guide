@@ -75,6 +75,9 @@ jobs:
       - name: Extract TMs and HMs
         continue-on-error: true
         run: python scripts/extract_tms.py
+      - name: Extract items and shops
+        continue-on-error: true
+        run: python scripts/extract_items.py
       - name: Validate the player-facing data
         run: python scripts/validate_site.py
       - if: always()
@@ -86,6 +89,7 @@ jobs:
           cat SITE_DATA_REPORT.md >> "$GITHUB_STEP_SUMMARY" || true
           cat MOVES_LEARNABILITY.md >> "$GITHUB_STEP_SUMMARY" || true
           cat TM_REPORT.md >> "$GITHUB_STEP_SUMMARY" || true
+          cat ITEM_REPORT.md >> "$GITHUB_STEP_SUMMARY" || true
           cat VALIDATE_SITE_REPORT.md >> "$GITHUB_STEP_SUMMARY" || true
       - name: Upload logs and reports
         if: always()
@@ -102,6 +106,7 @@ jobs:
             SITE_DATA_REPORT.md
             MOVES_LEARNABILITY.md
             TM_REPORT.md
+            ITEM_REPORT.md
             VALIDATE_SITE_REPORT.md
       - name: Keep the raw datasets out of the website bundle
         run: |
