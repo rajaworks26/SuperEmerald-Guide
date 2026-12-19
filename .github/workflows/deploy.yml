@@ -76,7 +76,6 @@ jobs:
         continue-on-error: true
         run: python scripts/extract_tms.py
       - name: Extract items and shops
-        continue-on-error: true
         run: python scripts/extract_items.py
       - name: Validate the player-facing data
         run: python scripts/validate_site.py
