@@ -38,6 +38,11 @@ strs = {m.group(1): lit(m.group(2)) for m in re.finditer('(\\w+)\\[\\]\\s*=\\s*(
 for extra in (src, txt(UP / 'include/item.h')):
     for m in re.finditer('^\\s*#\\s*define\\s+([A-Za-z_]\\w*)\\s+(\\S.*?)\\s*$', extra, re.M):
         T.defs.setdefault(m.group(1), m.group(2))
+if 'TREASURE_FACTOR' in T.defs:
+    try:
+        T.defs['TREASURE_FACTOR'] = str(evp(T.defs['TREASURE_FACTOR']))
+    except Exception:
+        unresolved.append(('TREASURE_FACTOR', T.defs['TREASURE_FACTOR']))
 sell_div = None
 try:
     sell_div = evp(T.defs['ITEM_SELL_FACTOR'])
@@ -192,6 +197,10 @@ for tr, mid, x, y in trees:
         bad_trees.append(tr)
     else:
         acq[bi].append({'how': 'berry_tree', 'map': mid, 'x': x, 'y': y, 'flag': None})
+corpus = ''.join((txt(UP / q_) for q_ in ('src/berry.c', 'src/new_game.c', 'src/berry_tree.c'))) + ''.join((txt(p_) for p_ in sorted((UP / 'data/scripts').glob('**/*.inc'))))
+tree_refs = {t_: corpus.count(t_) for t_ in set(bad_trees)}
+referenced = sorted((t_ for t_, v_ in tree_refs.items() if v_))
+planting = sorted((t_ for t_, v_ in tree_refs.items() if not v_))
 unclassified, unreachable, ambiguous, ignored = ([], [], [], 0)
 cond_n = 0
 for n, l in labels.items():
@@ -223,7 +232,7 @@ for n, l in labels.items():
     for t in sorted(hits):
         k = canon(t)
         lines = [ln for ln in body.splitlines() if re.search('\\b%s\\b' % t, ln)]
-        if all((re.match('\\s*(?:checkitem\\w*|bufferitemname|removeitem|\\.2byte|compare|seteventmon|setwildbattle)\\b', ln) for ln in lines)):
+        if all((re.match('\\s*(?:checkitem\\w*|bufferitemname|removeitem|\\.2byte|compare|seteventmon|setwildbattle|givemon)\\b', ln) for ln in lines)):
             ignored += 1
             continue
         sv = re.search('setvar\\s+(VAR_\\w+)\\s*,\\s*%s\\b' % t, body)
@@ -231,21 +240,27 @@ for n, l in labels.items():
             ignored += 1
             continue
         how, extra = (None, {})
+        bpm = re.search('setitemandprice\\s+%s\\s*,\\s*(\\w+)' % t, body)
+        if bpm and T.rv(bpm.group(1)) is not None and 'TakeFrontierBattlePoints' in below + ''.join((labels[x]['text'] for x in labels if labels[x]['file'] == l['file'])):
+            how, extra = ('bp', {'bp': T.rv(bpm.group(1))})
         verb = '(?:giveitem\\w*|additem|finditem)\\s+(?:\\w+\\s*,\\s*)?%s\\b' % t
         mv = re.search('setvar\\s+(VAR_\\w+)\\s*,\\s*%s\\b' % t, body)
         rc, rm = (re.search('removecoins\\s+(\\w+)', body), re.search('removemoney\\s+(\\w+)', body))
         scope = body + '\n' + '\n'.join(anc) + '\n' + below
-        gives = []
-        for rmi in re.finditer('removeitem\\s+(\\w+)\\s*(?:,\\s*(\\w+))?', below + '\n' + body):
+        gives, seen_g = ([], set())
+        for rmi in re.finditer('removeitem\\s+(\\w+)\\s*(?:,\\s*(\\w+))?', below):
             arg = rmi.group(1)
             if arg.startswith('VAR_'):
                 vv = re.search('setvar\\s+%s\\s*,\\s*(ITEM_\\w+)' % arg, scope)
                 arg = vv.group(1) if vv else None
-            if arg and canon(arg) != k:
-                gives.append({'item': canon(arg), 'qty': T.rv(rmi.group(2)) if rmi.group(2) else 1})
-            elif not arg:
-                gives.append({'item': None, 'qty': None})
-        if re.search(verb, body) or (mv and re.search('(?:additem|giveitem\\w*)\\s+(?:\\w+\\s*,\\s*)?%s\\b' % mv.group(1), below)):
+            key_ = (canon(arg) if arg else None, T.rv(rmi.group(2)) if rmi.group(2) else 1)
+            if key_ in seen_g or (arg and canon(arg) == k):
+                continue
+            seen_g.add(key_)
+            gives.append({'item': key_[0], 'qty': key_[1] if arg else None})
+        if how:
+            pass
+        elif re.search(verb, body) or (mv and re.search('(?:additem|giveitem\\w*)\\s+(?:\\w+\\s*,\\s*)?%s\\b' % mv.group(1), below)):
             if re.search('finditem\\s+%s\\b' % t, body):
                 how = 'pickup'
             elif rc and T.rv(rc.group(1)) is not None:
@@ -261,22 +276,26 @@ for n, l in labels.items():
             if c is not None:
                 how, extra = ('coins', {'coins': c})
         if not how:
-            unclassified.append((k, n, l['file'], (lines[0].strip() if lines else '')[:70]))
+            bl = body.splitlines()
+            ix = next((i_ for i_, x_ in enumerate(bl) if re.search('\\b%s\\b' % t, x_)), 0)
+            unclassified.append((k, n, l['file'], (lines[0].strip() if lines else '')[:70], (bl[ix + 1].strip() if ix + 1 < len(bl) else '')[:50]))
             continue
         cond_n += bool(flags)
         for dn in org:
             acq[k].append(dict({'how': how, 'map': T.map_id.get(dn), 'cond': flags, 'npc': T.npc_for(n, dn) if how == 'gift' else ''}, **extra))
 event_mons = 0
 for n, l in labels.items():
-    for em in re.finditer('(?:seteventmon|setwildbattle)\\s+(SPECIES_\\w+)\\s*,\\s*[^,\\n]+,\\s*(ITEM_\\w+)', l['text']):
-        it = canon(em.group(2))
+    for em in re.finditer('(seteventmon|setwildbattle|givemon)\\s+(SPECIES_\\w+)\\s*,\\s*[^,\\n]+,\\s*(ITEM_\\w+)', l['text']):
+        gm_ = em.group(1) == 'givemon'
+        it = canon(em.group(3))
         if it not in universe or n not in reach:
             continue
         event_mons += 1
         for dn in T.origin(n):
-            acq[it].append({'how': 'event_pokemon', 'species': em.group(1), 'map': T.map_id.get(dn), 'cond': [], 'npc': ''})
-            held[it].append({'k': em.group(1), 'slot': 'event', 'pct': 100, 'boosted': 100, 'wild': False, 'event': True, 'map': T.map_id.get(dn)})
+            acq[it].append({'how': 'gift_pokemon' if gm_ else 'event_pokemon', 'species': em.group(2), 'map': T.map_id.get(dn), 'cond': [], 'npc': ''})
+            held[it].append({'k': em.group(2), 'slot': 'gift' if gm_ else 'event', 'pct': 100, 'boosted': 100, 'wild': False, 'event': not gm_, 'gift': gm_, 'map': T.map_id.get(dn)})
 tables, tbl_summary, cand = ([], collections.Counter(), collections.defaultdict(list))
+contest_n = 0
 RW = re.compile('(pwt|contest|frontier|pyramid|pike|tower|lottery|safari|trainer_hill|game_corner|prize|reward|battle_tent|daycare)')
 for p in sorted((UP / 'src').glob('**/*.c')):
     s = strip_c(txt(p))
@@ -285,7 +304,16 @@ for p in sorted((UP / 'src').glob('**/*.c')):
         its = [canon(t) for t in re.findall('\\bITEM_\\w+', b) if canon(t) in universe]
         if its:
             tbl_summary[p.name] += 1
-            if RW.search(p.name) and len(re.findall('\\b%s\\b' % re.escape(m.group(1)), s)) > 1:
+            used = len(re.findall('\\b%s\\s*\\[' % re.escape(m.group(1)), s)) >= 2
+            if p.name in ('bug_contest.c', 'se_pwt.c') and used and re.search('Reward|Prize', m.group(1)):
+                src_name = 'Bug-Catching Contest' if p.name == 'bug_contest.c' else 'Pokémon World Tournament'
+                des = re.findall('\\[(\\w+)\\]\\s*=\\s*(ITEM_\\w+)', b)
+                pl = re.search('(First|Second|Third|Fourth|Fifth)', m.group(1))
+                for key_, it_ in (des or [(pl.group(1) + ' place' if pl else m.group(1), x_) for x_ in re.findall('\\bITEM_\\w+', b)]):
+                    if canon(it_) in universe:
+                        acq[canon(it_)].append({'how': 'event_reward', 'source': src_name, 'detail': key_ if not des else pretty(re.sub('^.*?CUP_', '', key_)), 'table': m.group(1), 'map': None})
+                        contest_n += 1
+            elif RW.search(p.name) and len(re.findall('\\b%s\\b' % re.escape(m.group(1)), s)) > 1:
                 for it in dict.fromkeys(its):
                     cand[it].append({'file': p.name, 'table': m.group(1)})
 shops, lists = ([], {})
@@ -377,7 +405,14 @@ for n, l in labels.items():
             cc = cond_of(pl_, cmp)
             if cc and cc[0] == 'goto':
                 negs.append(neg(cc[1]))
-        alts = [negs + a for a in entry_alts(n)]
+        alts = []
+        for a_ in entry_alts(n):
+            full = []
+            for cd_ in negs + a_:
+                if cd_ not in full:
+                    full.append(cd_)
+            if full not in alts:
+                alts.append(full)
         for dn in org:
             shops.append({'script': n, 'list': lab, 'kind': kind, 'deco': kind.startswith('pokemartdecoration'), 'map': T.map_id.get(dn), 'npc': T.npc_for(n, dn), 'alts': alts, 'items': its})
 dyn = [str(p.relative_to(UP)) for p in sorted((UP / 'src').glob('shop_criteria*')) + sorted((UP / 'include').glob('shop_criteria*'))]
@@ -468,10 +503,13 @@ L = ['# Items and Shops Report', '', '## Definitions', '- Definitions in src/dat
      '- Descriptions hidden as placeholders: %s; raw text for the three under review: %s' % ([nm_of(k) for k in universe if defn[k]['raw_d'] and not defn[k]['d']], {nm_of(k): defn[k]['raw_d'] for k in universe if defn[k]['n'] in ('Choice Dumpling', 'Swap Snack', 'Twice-Spiced Radish')}),
      '', '## Acquisition', '- Items with a confirmed method: %d; without: %d' % (sum((has_acq(k) for k in universe)), sum((not has_acq(k) for k in universe))),
      '- Methods: ' + json.dumps(dict(collections.Counter((a_['how'] for v in acq.values() for a_ in v)))), '- Disabled events skipped: %d; scripts with conditions: %d' % (disabled, cond_n),
-     '- Berry tree sites: %d (resolved to a berry from the constant name: %d; soil, planted by the player: %d; unresolved: %d %s)' % (berry_trees, berry_trees - soil_trees - len(bad_trees), soil_trees, len(bad_trees), bad_trees[:6]),
-     '- Event Pokemon holding items (seteventmon): %d' % event_mons,
+     '- Berry tree sites: %d (resolved to a berry from the constant name: %d; soil, planted by the player: %d; other constants with no initial berry found: %d)' % (berry_trees, berry_trees - soil_trees - len(bad_trees), soil_trees, len(bad_trees)),
+     '- Unresolved tree constants referenced in berry.c, new_game.c or data scripts (%d): %s; never referenced there, so no initial berry exists in the source and they are treated as empty planting sites (%d): %s' % (len(referenced), referenced[:8], len(planting), planting[:6]),
+     '- Battle Point purchases (setitemandprice with TakeFrontierBattlePoints): %d %s' % (sum((a_['how'] == 'bp' for v in acq.values() for a_ in v)), json.dumps([(nm_of(k), a_['bp']) for k in universe for a_ in acq.get(k, []) if a_['how'] == 'bp'][:20])),
+     '- Contest and tournament rewards confirmed from tables indexed in their own file: %d %s' % (contest_n, json.dumps([(nm_of(k), a_['source'], a_['detail']) for k in universe for a_ in acq.get(k, []) if a_['how'] == 'event_reward'][:30])),
+     '- Pokemon holding items from seteventmon, setwildbattle or givemon: %d' % event_mons,
      '- Item exchanges (%d): %s' % (len(exch), json.dumps(exch[:60])),
-     '- Unclassified item scripts (%d), by first command %s: %s' % (len(unclassified), dict(cmds.most_common(12)), json.dumps(unclassified[:60])), '- Unreachable item scripts: %d; scripts with unclear location: %d %s' % (len(unreachable), len(ambiguous), json.dumps(ambiguous[:8])),
+     '- Unclassified item scripts (%d), by first command %s, then by the following command %s: %s' % (len(unclassified), dict(cmds.most_common(12)), dict(collections.Counter((u[4].split()[0] if u[4].split() else '-' for u in unclassified)).most_common(12)), json.dumps(unclassified[:60])), '- Unreachable item scripts: %d; scripts with unclear location: %d %s' % (len(unreachable), len(ambiguous), json.dumps(ambiguous[:8])),
      '- C tables that name items, by file: ' + json.dumps(dict(tbl_summary.most_common(25))), '- Unconfirmed candidates (reward-like C table referenced in its own file; not counted as acquisition): %d items %s' % (len(cand), json.dumps({nm_of(k): v[:2] for k, v in list(cand.items())[:12]})),
      '', '## Mega Stones', '- Defined: %d; with confirmed acquisition: %d; without: %d %s' % (len(megas), sum((has_acq(k) for k in megas)), sum((not has_acq(k) for k in megas)), [nm_of(k) for k in megas if not has_acq(k)][:60]),
      '- Mega Evolution links: %d distinct (self-referencing entries discarded: %d)' % (len(mega), self_links), '- Other item-triggered form changes: %s' % dict(other_form),
