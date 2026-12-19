@@ -95,7 +95,7 @@ return (
 <th scope="col">Condition</th>
 <th scope="col">Levels</th>
 <th scope="col">Chance</th>
-<th scope="col">Table rate</th>
+<th scope="col">Encounter rate</th>
 </tr>
 </thead>
 <tbody>
@@ -191,12 +191,12 @@ const legendKind = myLegends.some((x) => x.tab === 'roaming') ? 'roaming' : myLe
 const links = (keys: string[]) => keys.map((x, i) => <span key={x + i}>{i > 0 && ', '}<SpeciesLink k={x} names={names} /></span>);
 const byRegion = new Map<string, Enc[]>();
 for (const e of s.enc) {
-const r = e.region ?? 'Region not resolved';
+const r = e.region ?? 'Other locations';
 const a = byRegion.get(r);
 if (a) a.push(e);
 else byRegion.set(r, [e]);
 }
-const regionOrder = [...REGIONS, 'Region not resolved'].filter((r) => byRegion.has(r));
+const regionOrder = [...REGIONS, 'Other locations'].filter((r) => byRegion.has(r));
 const wild = s.enc.length > 0;
 const places = new Set(s.enc.map((e) => e.grp ?? e.place)).size;
 const f = filter.trim().toLowerCase();
@@ -213,7 +213,7 @@ return (
 {s.desc ? <p>{s.desc}</p> : <p className="muted">No Pokédex description is available for this entry.</p>}
 <div className="card">
 <h2>How to obtain</h2>
-{wild && <p>Wild encounters are documented in {places} {places === 1 ? 'location' : 'locations'} (below).</p>}
+{wild && <p>Found in the wild in {places} {places === 1 ? 'location' : 'locations'} (see below).</p>}
 {s.evo_from.length > 0 && <p>Evolves from {links(s.evo_from.map((e) => e.source ?? ''))}; obtaining it depends on the earlier form.</p>}
 {s.form === 'transformation' && <p>This is a battle-only transformation ({s.form_note}). It is not an independently obtainable Pokémon.</p>}
 {megaOf.map((l, i) => (
@@ -221,9 +221,9 @@ return (
 Mega Evolves from <SpeciesLink k={l.base} names={names} /> holding the <a href={'#/items/' + l.item}>{itemNames[l.item] ?? '…'}</a>.
 </p>
 ))}
-{myLegends.length > 0 && <p>This Pokémon has a confirmed {legendKind} encounter (see below).</p>}
+{myLegends.length > 0 && <p>Can be met as a {legendKind} Pokémon (see below).</p>}
 {legends.status === 'ready' && myLegends.length === 0 && !wild && s.evo_from.length === 0 && s.form !== 'transformation' && (
-<p>Acquisition information has not yet been documented for this Pokémon. Gifts, trades, static encounters, eggs and shops are not covered yet, so this does not mean it is unobtainable.</p>
+<p>How to obtain this Pokémon has not been documented yet. That does not mean it cannot be obtained.</p>
 )}
 </div>
 <>
@@ -279,15 +279,18 @@ Mega Evolves from <SpeciesLink k={l.base} names={names} /> holding the <a href={
 </ul>
 </>
 )}
+{wild && (
+<>
 <h2>Wild encounters</h2>
-<p className="muted">Chance is the probability of this Pokémon once a wild encounter starts. It is not the chance that an encounter starts; the raw table rate is shown separately. Only tables the game reads are listed, and chances from different tables are never added together.</p>
-{!wild && <p>No wild encounter tables are documented for this Pokémon.</p>}
+<p className="muted">Chance is the probability of this Pokémon once a wild encounter starts, within its own table. Encounter rate is the table&apos;s raw game value and is not a percentage. Chances from different tables are not combined.</p>
 {regionOrder.map((r) => (
 <div key={r}>
 <h3>{r}</h3>
 <EncRows rows={byRegion.get(r) ?? []} />
 </div>
 ))}
+</>
+)}
 {s.facility.length > 0 && (
 <>
 <h3>Battle facility (not wild encounters)</h3>

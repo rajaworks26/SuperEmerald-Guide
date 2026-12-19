@@ -95,7 +95,7 @@ return (
 <Async load={moves}>
 {(m) => {
 const mv = m[k];
-if (!mv) return <p role="alert">No move named {k} exists in the data.</p>;
+if (!mv) return <p role="alert">Move not found.</p>;
 return (
 <>
 <h1>{mv.n}</h1>
@@ -111,7 +111,7 @@ return (
 <dd>{dash(mv.a)}</dd>
 <MovePP k={k} />
 </dl>
-<p className="muted">A dash means the value is 0, variable or not extracted.</p>
+<p className="muted">A dash means the value is variable or does not apply.</p>
 <MoveMachine k={k} />
 <Async load={learners}>
 {(l) => (
@@ -214,7 +214,7 @@ return (
 <td>
 <a href={'#/abilities/' + k}>{a.n}</a>
 </td>
-<td>{a.d ?? <span className="muted">No description extracted</span>}</td>
+<td>{a.d ?? <span className="muted">No description available</span>}</td>
 <td>{a.normal.length}</td>
 <td>{a.hidden.length}</td>
 </tr>
@@ -238,7 +238,7 @@ return (
 <Async load={names}>
 {(nm) => {
 const a = all[k];
-if (!a) return <p role="alert">No ability named {k} exists in the data.</p>;
+if (!a) return <p role="alert">Ability not found.</p>;
 const list = (keys: string[]) =>
 keys.length === 0 ? (
 <p className="muted">None.</p>
@@ -254,7 +254,7 @@ keys.length === 0 ? (
 return (
 <>
 <h1>{a.n}</h1>
-<p>{a.d ?? 'No description was extracted for this ability.'}</p>
+<p>{a.d ?? 'No description available.'}</p>
 <h2>Pokémon with this as a normal ability ({a.normal.length})</h2>
 {list(a.normal)}
 <h2>Pokémon with this as a hidden ability ({a.hidden.length})</h2>

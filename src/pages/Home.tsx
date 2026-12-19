@@ -1,40 +1,43 @@
-import type { SiteInfo } from '../site/types';
+import { useJson } from '../site/data';
+import type { IndexRow, ItemRow, LegendData, MoveRow, PlaceList, ShopList, SiteInfo, TmRow } from '../site/types';
+
 export default function Home({ info }: { info: SiteInfo | null }) {
-const c = info?.counts;
-const cards: Array<[string, string, string]> = [
-['Pokédex', '#/pokedex', c ? c.species + ' Pokédex entries, one for each National Dex number, with every form on its Pokémon page' : 'Stats, abilities, evolutions, learnsets and wild locations'],
-['Locations', '#/locations', c && c.places ? c.places + ' locations with wild Pokémon across Hoenn, Kanto, the Sevii Islands, Johto and Sinnoh' : 'Hoenn, Kanto, Sevii Islands, Johto and Sinnoh'],
-['Moves', '#/moves', c ? c.moves + ' moves with learner lists' : 'Moves with learner lists'],
-['Abilities', '#/abilities', c ? c.abilities + ' abilities with their Pokémon' : 'Abilities with their Pokémon'],
-];
-return (
-<section>
-<h1>Pokémon Super Emerald: unofficial guide</h1>
-<p>
-Searchable data for the Super Emerald ROM hack, taken from the creator&apos;s own Pokédex generator and our extraction of the game source at one pinned upstream commit.
-</p>
-<div className="grid">
-{cards.map(([t, h, d]) => (
-<a key={t} className="card cardlink" href={h}>
-<strong>{t}</strong>
-<span className="muted">{d}</span>
-</a>
-))}
-</div>
-<h2>What is documented</h2>
-<ul>
-<li>Stats, types, abilities, descriptions, evolutions, level-up and teachable moves from the creator&apos;s Pokédex.</li>
-<li>Wild encounter tables with chances, levels, rods, time of day and the post-League tables, grouped by location.</li>
-<li>Regional, battle and other alternate forms are selected on the page of their Pokémon, each with its own stats, abilities, evolutions, moves and locations.</li>
-</ul>
-<h2>Not documented yet</h2>
-<p>Items, shops, gifts, trades, trainers, static encounters, eggs and story progression. A Pokémon without a listed source has undocumented acquisition, which does not mean it cannot be obtained.</p>
-{info && (
-<p className="muted">
-Data version: Pokédex build {info.build_id ?? 'unknown'}, upstream commit {info.upstream_commit ? info.upstream_commit.slice(0, 10) : 'unknown'}
-{info.upstream_commit_date ? ' (' + info.upstream_commit_date + ')' : ''}.
-</p>
-)}
-</section>
-);
+  void info;
+  const dex = useJson<IndexRow[]>('species_index.json');
+  const places = useJson<PlaceList>('places.json');
+  const moves = useJson<Record<string, MoveRow>>('moves.json');
+  const items = useJson<ItemRow[]>('items.json');
+  const tms = useJson<TmRow[]>('tms.json');
+  const legends = useJson<LegendData>('legendaries.json');
+  const shops = useJson<ShopList>('shops.json');
+  const n = (v: number | null, one: string, many: string): string => (v === null ? '' : v.toLocaleString('en-US') + ' ' + (v === 1 ? one : many));
+  const cards: Array<[string, string, string, string]> = [
+    ['Pokédex', '#/pokedex', n(dex.status === 'ready' ? dex.data.length : null, 'Pokémon', 'Pokémon'), 'Stats, forms, abilities, evolutions, moves and where to find each Pokémon.'],
+    ['Locations', '#/locations', n(places.status === 'ready' ? places.data.places.length : null, 'location', 'locations'), 'Wild Pokémon, encounter chances and levels across all five regions.'],
+    ['Moves', '#/moves', n(moves.status === 'ready' ? Object.keys(moves.data).length : null, 'move', 'moves'), 'Power, accuracy and every Pokémon that can learn each move.'],
+    ['Items', '#/items', n(items.status === 'ready' ? items.data.length : null, 'item', 'items'), 'Where to find each item, including Mega Stones, evolution items and berries.'],
+    ['TMs and HMs', '#/tms-and-hms', tms.status === 'ready' ? tms.data.filter((r) => r.kind === 'TM').length + ' TMs · ' + tms.data.filter((r) => r.kind === 'HM').length + ' HMs' : '', 'Where to get every machine and what it teaches.'],
+    ['Legendaries', '#/legendaries', n(legends.status === 'ready' ? legends.data.encounters.length : null, 'encounter', 'encounters'), 'Legendary, mythical, static and roaming Pokémon, with what you need to meet them.'],
+    ['Shops', '#/shops', n(shops.status === 'ready' ? shops.data.shops.length : null, 'shop', 'shops'), 'What every Poké Mart and shop sells, and what unlocks new stock.'],
+  ];
+  return (
+    <section>
+      <div className="hero">
+        <h1>Pokémon Super Emerald Guide</h1>
+        <p>
+          A player-focused guide to the adventure across Hoenn, Kanto, the Sevii Islands, Johto and Sinnoh. Look up any Pokémon, find where it lives, and plan your next step.
+        </p>
+      </div>
+      <div className="grid">
+        {cards.map(([t, h, c, d]) => (
+          <a key={t} className="card cardlink" href={h}>
+            <strong>{t}</strong>
+            {c && <span className="count">{c}</span>}
+            <span className="muted">{d}</span>
+          </a>
+        ))}
+      </div>
+      <p className="muted">An unofficial, fan-made guide. See About and Credits for the project and its sources.</p>
+    </section>
+  );
 }

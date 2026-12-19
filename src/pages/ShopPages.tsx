@@ -56,7 +56,6 @@ return (
 <div className="filters">
 <Field label="Search" value={q} onChange={(v) => { setQ(v); setQuery({ region, q: v }); }} placeholder="City, shop or item" />
 </div>
-<p className="muted">Decoration shops are not listed yet.</p>
 <p role="status">{list.length} shops</p>
 {cities.map((c) => (
 <div key={c}>

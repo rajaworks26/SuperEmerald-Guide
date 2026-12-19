@@ -29,7 +29,7 @@ return inRegion.filter((p) => (!cat || (p.cat ?? 'Other') === cat) && (!needle |
 const count = (r: string) => data.places.filter((p) => p.region === r).length;
 return (
 <>
-<p className="note">Only places with wild Pokémon are listed. Related floors, rooms and corridors are grouped under one name. Regions follow the game&apos;s own region rule, with the Sevii Islands listed separately from Kanto.</p>
+<p className="note">Showing locations with wild Pokémon. Floors, rooms and connected areas are grouped under one name, and the Sevii Islands are listed separately from Kanto.</p>
 <div className="tabs" role="tablist">
 {data.regions.map((t) => (
 <button key={t} type="button" role="tab" aria-selected={t === region} className={t === region ? 'on' : ''} onClick={() => { setRegion(t); setCat(''); setLimit(120); }}>
@@ -68,7 +68,7 @@ return (
 {t.method} · {todText(t.tods)}
 {t.post ? ' · after the Sinnoh League' : ''}
 </h3>
-<p className="muted">Table encounter rate (raw value from the table): {t.rate ?? 'n/a'}. Chances are for this table only and apply once an encounter has started.</p>
+<p className="muted">Encounter rate: {t.rate ?? 'n/a'} (the table&apos;s raw game value, not a percentage). Chances apply once an encounter has started.</p>
 <div className="table-wrap">
 <table>
 <thead>
@@ -148,7 +148,7 @@ return (
 ))}
 </ul>
 </div>
-<p className="muted">Chances and levels are listed per encounter table below. Chances from different tables are never added together.</p>
+<p className="muted">Chances and levels are listed per encounter table. Chances from different tables are not combined.</p>
 {p.areas.map((a, i) => (
 <Area key={i} a={a} names={nm} others={p.areas.length > 1} />
 ))}
