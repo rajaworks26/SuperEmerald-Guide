@@ -1,12 +1,19 @@
 import { useState } from 'react';
 import { genderText } from '../utils/format';
 import { useJson } from '../site/data';
-import type { AbilityRef, Enc, Evo, FormRef, MoveRow, Names, Species, TmRow } from '../site/types';
+import type { AbilityRef, Enc, Evo, FormRef, HeldData, ItemRow, MegaData, MoveRow, Names, Species, TmRow } from '../site/types';
 import { Async, Crumbs, FORM_LABEL, REGIONS, Sel, SpeciesLink, TypeBadges, dash, fmt, levels, pct, todText } from '../site/ui';
 const STATS = ['HP', 'Attack', 'Defense', 'Sp. Atk', 'Sp. Def', 'Speed'];
-function evoText(e: Evo): string {
+function EvoText({ e, items }: { e: Evo; items: Record<string, string> }) {
+const raw = typeof e.param === 'string' && e.param.startsWith('ITEM_') && items[e.param] ? e.param : null;
 const p = e.param_label ?? e.param_resolved ?? e.param;
-return e.method_label + (p !== null && p !== undefined && p !== '' ? ' (' + fmt(p) + ')' : '') + (e.conditions ? ' – ' + fmt(e.conditions) : '');
+return (
+<>
+{e.method_label}
+{raw ? <> (<a href={'#/items/' + raw}>{items[raw]}</a>)</> : p !== null && p !== undefined && p !== '' ? ' (' + fmt(p) + ')' : ''}
+{e.conditions ? ' – ' + fmt(e.conditions) : ''}
+</>
+);
 }
 export default function PokemonPage({ k }: { k: string }) {
 return (
@@ -168,6 +175,14 @@ function View({ s, names, moves }: { s: Species; names: Names; moves: Record<str
 const [filter, setFilter] = useState('');
 const tmData = useJson<TmRow[]>('tms.json');
 const tmOf: Record<string, string> = tmData.status === 'ready' ? Object.fromEntries(tmData.data.map((r) => [r.move, r.id])) : {};
+const itemRows = useJson<ItemRow[]>('items.json');
+const megaData = useJson<MegaData>('mega.json');
+const heldData = useJson<HeldData>('held.json');
+const itemNames: Record<string, string> = itemRows.status === 'ready' ? Object.fromEntries(itemRows.data.map((r) => [r.k, r.n])) : {};
+const megaFrom = megaData.status === 'ready' ? megaData.data.links.filter((l) => l.base === s.k) : [];
+const megaOf = megaData.status === 'ready' ? megaData.data.links.filter((l) => l.form === s.k) : [];
+const heldRows = heldData.status === 'ready' ? (heldData.data.species[s.k] ?? []) : [];
+const heldBoost = heldData.status === 'ready' ? heldData.data.boost : '';
 const links = (keys: string[]) => keys.map((x, i) => <span key={x + i}>{i > 0 && ', '}<SpeciesLink k={x} names={names} /></span>);
 const byRegion = new Map<string, Enc[]>();
 for (const e of s.enc) {
@@ -196,6 +211,11 @@ return (
 {wild && <p>Wild encounters are documented in {places} {places === 1 ? 'location' : 'locations'} (below).</p>}
 {s.evo_from.length > 0 && <p>Evolves from {links(s.evo_from.map((e) => e.source ?? ''))}; obtaining it depends on the earlier form.</p>}
 {s.form === 'transformation' && <p>This is a battle-only transformation ({s.form_note}). It is not an independently obtainable Pokémon.</p>}
+{megaOf.map((l, i) => (
+<p key={'mo' + i}>
+Mega Evolves from <SpeciesLink k={l.base} names={names} /> holding the <a href={'#/items/' + l.item}>{itemNames[l.item] ?? '…'}</a>.
+</p>
+))}
 {!wild && s.evo_from.length === 0 && s.form !== 'transformation' && (
 <p>Acquisition information has not yet been documented for this Pokémon. Gifts, trades, static encounters, eggs and shops are not covered yet, so this does not mean it is unobtainable.</p>
 )}
@@ -223,7 +243,7 @@ return (
 <ul>
 {s.evo_from.map((e, i) => (
 <li key={i}>
-<SpeciesLink k={e.source ?? ''} names={names} />: {evoText(e)}
+<SpeciesLink k={e.source ?? ''} names={names} />: <EvoText e={e} items={itemNames} />
 </li>
 ))}
 </ul>
@@ -235,7 +255,19 @@ return (
 <ul>
 {s.evo_to.map((e, i) => (
 <li key={i}>
-<SpeciesLink k={e.to ?? ''} names={names} />: {evoText(e)}
+<SpeciesLink k={e.to ?? ''} names={names} />: <EvoText e={e} items={itemNames} />
+</li>
+))}
+</ul>
+</>
+)}
+{megaFrom.length > 0 && (
+<>
+<h3>Mega Evolution</h3>
+<ul>
+{megaFrom.map((l, i) => (
+<li key={'mf' + i}>
+<SpeciesLink k={l.form} names={names} /> – holding the <a href={'#/items/' + l.item}>{itemNames[l.item] ?? '…'}</a>
 </li>
 ))}
 </ul>
@@ -257,6 +289,19 @@ return (
 {s.facility.map((x, i) => (
 <li key={i}>
 {x.group ? x.group.replace(/^g/, '').replace(/WildMonHeaders$/, '').replace(/([a-z])([A-Z])/g, '$1 $2') : 'Facility'}: levels {levels(x.min, x.max)}
+</li>
+))}
+</ul>
+</>
+)}
+{heldRows.length > 0 && (
+<>
+<h2>Held items</h2>
+<ul>
+{heldRows.map((h, i) => (
+<li key={h.item + i}>
+<a href={'#/items/' + h.item}>{itemNames[h.item] ?? '…'}</a>
+{h.event ? ' – held in its scripted encounter' : h.gift ? ' – held when gifted' : h.pct === null ? '' : ' – ' + h.pct + '%' + (h.boosted !== null && h.boosted !== h.pct ? ' (' + h.boosted + '% with a lead Pokémon that has ' + heldBoost + ')' : '')}
 </li>
 ))}
 </ul>

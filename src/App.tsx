@@ -7,6 +7,8 @@ import PokemonPage from './pages/PokemonPage';
 import { LocationPage, LocationsPage } from './pages/LocationPages';
 import { AbilitiesPage, AbilityPage, MovePage, MovesPage } from './pages/MoveAbilityPages';
 import { TmsPage } from './pages/TmPages';
+import { ItemPage, ItemsPage, PlaceItems } from './pages/ItemPages';
+import { ShopPage, ShopsPage } from './pages/ShopPages';
 
 const SECTIONS: Array<{ label: string; path: string }> = [
 { label: 'Pokédex', path: 'pokedex' },
@@ -54,9 +56,16 @@ window.scrollTo(0, 0);
 const current = SECTIONS.find((s) => s.path === section);
 let content;
 if (section === 'pokedex') content = detail ? <PokemonPage key={detail} k={detail} /> : <PokedexPage key={route} query={query} />;
-else if (section === 'locations') content = detail ? <LocationPage key={detail} id={detail} /> : <LocationsPage key={route} query={query} />;
+else if (section === 'locations') content = detail ? (
+<>
+<LocationPage key={detail} id={detail} />
+<PlaceItems key={'items-' + detail} id={detail} />
+</>
+) : <LocationsPage key={route} query={query} />;
 else if (section === 'moves') content = detail ? <MovePage key={detail} k={detail} /> : <MovesPage key={route} query={query} />;
 else if (section === 'abilities') content = detail ? <AbilityPage key={detail} k={detail} /> : <AbilitiesPage key={route} query={query} />;
+else if (section === 'items') content = detail ? <ItemPage key={detail} k={detail} /> : <ItemsPage key={route} query={query} />;
+else if (section === 'shops') content = detail ? <ShopPage key={detail} id={detail} /> : <ShopsPage key={route} query={query} />;
 else if (section === 'tms-and-hms') content = <TmsPage key={route} query={query} />;
 else if (section === 'about-and-credits') {
 content = (
@@ -67,12 +76,12 @@ content = (
 Pokémon Super Emerald is created by LiderMorti00 and contributors. The official project is at{' '}
 <a href="https://github.com/LiderMorti00/SuperEmerald">github.com/LiderMorti00/SuperEmerald</a>, built on pokeemerald-expansion (Rom Hacking Hideout) and pokeemerald (pret).
 </p>
-<p>The Pokédex data comes from the creator&apos;s own generator (tools/sfr/se/gen_docs.py) run on a pinned upstream commit, supplemented by our extraction of the game source for encounters, locations and evolutions. No ROMs or game graphics are distributed here, so there are no sprites.</p>
+<p>The Pokédex data comes from the creator&apos;s own generator (tools/sfr/se/gen_docs.py) run on a pinned upstream commit, supplemented by our extraction of the game source for encounters, locations, evolutions, items and shops. No ROMs or game graphics are distributed here, so there are no sprites.</p>
 <p>
 Data version: Pokédex build {meta?.build_id ?? 'unknown'}, upstream commit {meta?.upstream_commit ?? 'unknown'}
 {meta?.upstream_commit_date ? ' (' + meta.upstream_commit_date + ')' : ''}.
 </p>
-<p>Items, shops, gifts, trades, trainers, static encounters and story progression are not documented yet.</p>
+<p>Gifts, trades, trainers, static encounters and story progression are not documented yet.</p>
 </section>
 );
 } else if (current) {
