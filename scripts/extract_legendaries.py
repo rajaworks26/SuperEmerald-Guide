@@ -54,6 +54,35 @@ by_norm = collections.defaultdict(list)
 for k_, n_ in names.items():
     by_norm[norm(n_)].append(k_)
 
+def pnorm(x):
+    return re.sub('[^a-z0-9]', '', x.lower().replace('mt.', 'mount').replace('mt ', 'mount '))
+place_idx = collections.defaultdict(list)
+for pid_, p_ in T.places.items():
+    place_idx[(p_.get('region'), pnorm(p_.get('n') or ''))].append(pid_)
+
+def name_variants(place, sub):
+    out = []
+    def add(x):
+        x = x.strip()
+        if x and x not in out:
+            out.append(x)
+    add(place)
+    p1 = re.sub(r'\s+B?\d+F$', '', place)
+    add(p1)
+    add(re.sub(r'(?i)\s+(?:(?:lower|inner|upper)\s+)?(?:summit|roof|interior|entrance|chamber)$', '', p1))
+    for part in re.split(r',\s*', sub):
+        add(part)
+    return out
+
+def resolve_place(region, place, sub):
+    for v in name_variants(place, sub):
+        ids = place_idx.get((region, pnorm(v)), [])
+        if len(ids) == 1:
+            return ids[0], ('name' if v == place else 'parent'), None
+        if len(ids) > 1:
+            return None, None, 'ambiguous: %d places named %s in %s' % (len(ids), v, region)
+    return None, None, 'no location named %s in %s' % (' / '.join(name_variants(place, sub)), region)
+
 def read_src(path):
     p = UP / path
     return p.read_text(encoding='utf-8', errors='replace').splitlines() if p.exists() else None
@@ -148,12 +177,26 @@ for idx, r in enumerate(recs):
     mp = re.match(r'data/maps/([^/]+)/', r['path'] or '')
     mid = T.map_id.get(mp.group(1)) if mp else None
     w = T.where(mid) if mid else {}
-    link = w.get('link') if w else None
+    old_link = w.get('link') if w else None
+    link, link_how, link_why = None, None, None
+    if r['sec'] == 'Roaming':
+        link_why = 'roaming (no verified release location)'
+    else:
+        nm_link, nm_how, link_why = resolve_place(r['sec'], place, sub)
+        agree = old_link in T.places and pnorm(T.places[old_link].get('n') or '') in {pnorm(v) for v in name_variants(place, sub)}
+        if nm_link:
+            link, link_how = nm_link, nm_how
+            if old_link and old_link != nm_link:
+                notes['map-derived link replaced by the document location'].append('%s: %s -> %s' % (r['name'], old_link, nm_link))
+        elif old_link and agree:
+            link, link_how, link_why = old_link, 'map', None
+        elif old_link:
+            notes['map-derived link ignored (place differs from the document)'].append('%s: document %s, map place %s' % (r['name'], place, T.places.get(old_link, {}).get('n')))
     coords = [[int(a), int(c)] for a, c in re.findall(r'\((\d+),\s*(\d+)\)', cell)]
     short = re.sub(r'\s*\(.*?\)', '', r['name'])
     tab = 'roaming' if r['sec'] == 'Roaming' else 'static' if short in OTHER_STATIC else 'legendary'
     rec = {'id': '%s-%s-%d' % (norm(r['sec']), norm(r['name']), idx), 'region': r['sec'] if r['sec'] != 'Roaming' else r['where'], 'sec': r['sec'], 'species': pick, 'name': r['name'], 'level': r['level'], 'tab': tab, 'mythical': short in MYTHICAL,
-           'where': base, 'place': place, 'sub': sub, 'variant': var, 'link': link, 'map': mid, 'coords': coords,
+           'where': base, 'place': place, 'sub': sub, 'variant': var, 'link': link, 'link_how': link_how, 'link_why': link_why, 'old_link': old_link, 'map': mid, 'coords': coords,
            'req': {'text': cell, 'known': bool(cell.strip()), 'gates': league_of(cell), 'items': items_in(cell)},
            'held': sorted({x['item'] for x in bm if x['item']}), 'level_check': lvl_state,
            'src': {'path': r['path'], 'line': r['line'], 'url': r['url'], 'species_by': how, 'facts': f}}
@@ -237,11 +280,34 @@ need(tabs['roaming'] == 6, 'roaming records shown: %d' % tabs['roaming'])
 for k in ('Lugia', 'Ho-Oh', 'Mew', 'Mewtwo', 'Rayquaza', 'Deoxys', 'Jirachi', 'Latias', 'Latios', 'Solgaleo', 'Lunala', 'Kubfu', 'Regice', 'Regieleki', 'Regidrago', 'Regigigas', 'Raikou', 'Entei', 'Mesprit', 'Cresselia'):
     need(any(re.sub(r'\s*\(.*?\)', '', r['name']) == k for r in out), 'required record missing: ' + k)
 
+for r in shown:
+    if r['link']:
+        need(r['link'] in T.places, 'broken location link: %s -> %s' % (r['name'], r['link']))
+        pr_ = T.places.get(r['link'], {})
+        if pr_.get('region') != r['sec']:
+            notes['linked place in a different region'].append('%s: %s is in %s' % (r['name'], pr_.get('n'), pr_.get('region')))
+seen_dup = collections.Counter((r['species'], r['sec'], r['place'], r['sub'], r['level'], r['req']['text']) for r in shown)
+for k_, c_ in seen_dup.items():
+    need(c_ == 1, 'duplicate displayed encounter: %s' % (k_,))
 site.mkdir(parents=True, exist_ok=True)
 pub = []
 for g in groups:
     r = rid[g['rec']]
     pub.append({k: r[k] for k in ('id', 'species', 'level', 'tab', 'mythical', 'place', 'sub', 'link', 'coords', 'held')} | {'region': r['region'], 'req': r['req'], 'how': r['req']['text'], 'name': r['name'], 'variants': len(g['variants'])})
+by_place = collections.defaultdict(list)
+for x in pub:
+    if x['link']:
+        by_place[x['link']].append(x['id'])
+for r in shown:
+    if r['link']:
+        need(r['id'] in by_place[r['link']], 'missing reverse association: %s' % r['name'])
+sh_ = next((r for r in shown if re.sub(r'\s*\(.*?\)', '', r['name']) == 'Shaymin'), None)
+en_ = next((r for r in shown if re.sub(r'\s*\(.*?\)', '', r['name']) == 'Enamorus'), None)
+need(sh_ and en_ and sh_['link'] and sh_['link'] == en_['link'], 'Route 224 does not link both Shaymin and Enamorus')
+route224 = sorted(re.sub(r'\s*\(.*?\)', '', rid[i]['name']) for i in by_place.get(sh_['link'] if sh_ else '', []))
+before_n = sum(1 for r in shown if r['old_link'])
+after_n = sum(1 for r in shown if r['link'])
+unres = ['%s (%s): %s' % (r['name'], r['where'], r['link_why']) for r in shown if not r['link']]
 (site / 'legendaries.json').write_text(json.dumps({'upstream': doc_commit, 'counts': dict(tabs), 'encounters': pub}, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
 (root / 'logs').mkdir(exist_ok=True)
 (root / 'logs' / 'legendaries_audit.json').write_text(json.dumps({'records': out, 'groups': groups, 'obsolete_scripts': obsolete}, ensure_ascii=False, indent=1, default=list), encoding='utf-8')
@@ -257,6 +323,8 @@ L = ['# Legendary and Static Encounters Report', '', '## Source', '- Creator doc
      '- Respawn: SE_LetLastTalkedLegendReturn %s; records sharing a flag with it: %s; none shown until verified' % ('found' if respawn else 'not found', [r['name'] for r in out if r['respawn']['shared_flags']]),
      '- Iceberg Ruins map mentions Regice: %s (no Iceberg Ruins record is included)' % iceberg_regice,
      '- Older shared scripts for Regieleki, Regidrago and Regigigas (label, species, level, other references): %s' % json.dumps(obsolete)]
+L += ['', '## Location links', '- Displayed encounters linked to a location page: before %d, after %d of %d (map-derived: %d, document name: %d, parent location: %d)' % (before_n, after_n, len(shown), sum(r['link_how'] == 'map' for r in shown), sum(r['link_how'] == 'name' for r in shown), sum(r['link_how'] == 'parent' for r in shown)),
+      '- Route 224 page lists: %s' % route224, '- Unresolved (%d):' % len(unres)] + ['  - ' + u for u in unres]
 for k, v in sorted(notes.items()):
     L += ['', '## ' + k[0].upper() + k[1:] + ' (%d)' % len(v)] + ['- ' + x for x in v[:80]]
 L += ['', '## Verification examples']
