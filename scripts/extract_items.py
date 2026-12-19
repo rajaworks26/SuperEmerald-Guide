@@ -427,7 +427,7 @@ for n, l in labels.items():
         for dn in org:
             shops.append({'dn': dn, 'script': n, 'list': lab, 'kind': kind, 'deco': kind.startswith('pokemartdecoration'), 'map': T.map_id.get(dn), 'npc': T.npc_for(n, dn), 'alts': alts, 'items': its})
 dyn = [str(p.relative_to(UP)) for p in sorted((UP / 'src').glob('shop_criteria*')) + sorted((UP / 'include').glob('shop_criteria*'))]
-mach_item = {m_['item']: m_ for m_ in T.machines.values()}
+mach_item = {alias: T.machines[mid] for alias, mid in T.mach.items()}
 
 def ordinal(n_):
     return '%d%s' % (n_, 'th' if 10 <= n_ % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n_ % 10, 'th'))
@@ -472,11 +472,17 @@ def shop_root(n, dn):
                 q_.append(p_)
     return n
 
+def free_rope(key):
+    # Gen 8+ makes Escape Rope a free Key Item in regular marts.
+    return (key == 'ITEM_ESCAPE_ROPE' and defn[key]['price'] == 0
+            and defn[key]['f'].get('pocket') == 'POCKET_KEY_ITEMS'
+            and evp('I_KEY_ESCAPE_ROPE >= GEN_8'))
+
 def entry_of(it, cur, price):
     if it in mach_item:
-        return {'k': it, 'tm': mach_item[it]['id'], 'move': mach_item[it]['move'], 'price': mach_item[it]['price'] or None, 'cur': cur}
+        return {'k': mach_item[it]['item'], 'tm': mach_item[it]['id'], 'move': mach_item[it]['move'], 'price': mach_item[it]['price'] or None, 'cur': cur}
     if it in universe:
-        return {'k': it, 'price': price if price is not None else (defn[it]['price'] or None), 'cur': cur}
+        return {'k': it, 'price': price if price is not None else defn[it]['price'], 'cur': cur}
     return None
 groups = collections.OrderedDict()
 for s in [x for x in shops if not x['deco'] and x['map']]:
@@ -530,7 +536,7 @@ for sh in shop_list:
             for e_ in stg['items']:
                 if 'tm' not in e_:
                     item_shops[e_['k']].append({'id': sh['id'], 'name': sh['name'], 'city': sh['city'], 'region': sh['region'], 'floor': ct['floor'], 'counter': ct['label'], 'req': stg['req'], 'price': e_['price'], 'cur': e_['cur']})
-buy = {k_: v_[0]['price'] for k_, v_ in item_shops.items() if v_[0]['cur'] == '\u20bd' and v_[0]['price']}
+buy = {k_: v_[0]['price'] for k_, v_ in item_shops.items() if v_[0]['cur'] == '\u20bd' and v_[0]['price'] is not None}
 cats = {}
 evo_items = set(evo_use)
 
@@ -668,7 +674,7 @@ need(not any((re.match('(TM|HM)[0-9]', r_['n']) for r_ in rows)), 'a TM or HM is
 need(not any((re.search(RAWID, r_['n'] + ' ' + r_['d']) for r_ in rows)), 'an item name or description contains an internal identifier')
 bad_ = collections.Counter()
 for k_, d_ in details.items():
-    bad_['zero price'] += (d_['buy'] == 0) + (d_['sell'] == 0)
+    bad_['zero price'] += (d_['buy'] == 0 and not free_rope(d_['k'])) + (d_['sell'] == 0)
     bad_['sell above buy'] += bool(d_['buy'] and d_['sell'] and d_['sell'] > d_['buy'])
     for a_ in d_['acq']:
         bad_['broken location link'] += bool(a_.get('link')) and a_['link'] not in T.places
@@ -698,7 +704,7 @@ for s_ in shop_list:
             bad_['repeated item in a stage'] += len(ks_) != len(set(ks_))
             for e_ in st_['items']:
                 bad_['shop item unknown'] += not (e_['k'] in iks or e_.get('tm') in T.machines)
-                bad_['shop price missing or zero'] += not e_['price'] and 'tm' not in e_
+                bad_['shop price missing or zero'] += e_['price'] is None or (e_['price'] == 0 and not (e_['cur'] == '₽' and free_rope(e_['k'])))
                 bad_['unknown currency'] += e_['cur'] not in ('\u20bd', 'BP', 'coins')
 for d_ in details.values():
     for s_ in d_['shops']:

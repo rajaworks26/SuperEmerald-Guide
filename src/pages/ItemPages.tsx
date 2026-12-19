@@ -5,7 +5,7 @@ import { Async, Crumbs, Field, Pager, REGIONS, Sel, SpeciesLink, setQuery } from
 const SIZE = 50;
 const CATS = ['Mega Stones', 'Evolution Stones', 'Evolution Items', 'Held Items', 'Key Items', 'Poké Balls', 'Medicine', 'Berries', 'Fossils', 'Z-Crystals', 'Tera Shards', 'Nature Mints', 'Battle Items', 'Vitamins', 'Treasures', 'Other'];
 export const money = (n: number): string => n.toLocaleString('en-US');
-export const cost = (n: number | null, cur: string): string => (n === null ? '' : cur === '₽' ? '₽' + money(n) : money(n) + ' ' + cur);
+export const cost = (n: number | null, cur: string): string => (n === null ? '' : n === 0 && cur === '₽' ? 'Free' : cur === '₽' ? '₽' + money(n) : money(n) + ' ' + cur);
 export function ItemsPage({ query }: { query: URLSearchParams }) {
 const d = useJson<ItemRow[]>('items.json');
 return (
@@ -65,7 +65,7 @@ return (
 </td>
 <td>{r.c}</td>
 <td>{r.d || '—'}</td>
-<td>{r.b ? cost(r.b, '₽') : '—'}</td>
+<td>{r.b !== null ? cost(r.b, '₽') : '—'}</td>
 </tr>
 ))}
 </tbody>
