@@ -37,6 +37,17 @@ for k, v in EXPECT.items():
 need(len(recs) == 125, 'creator document records: %d, expected 125' % len(recs))
 
 names = rd(site / 'names.json')
+# Resolve the game's enum aliases before matching against the site form IDs.
+aliases = dict(re.findall(r'^\s*(SPECIES_\w+)\s*=\s*(SPECIES_\w+)\s*,',
+                          (UP / 'include/constants/species.h').read_text(encoding='utf-8'), re.M))
+
+def canonical(key):
+    seen = set()
+    while key not in names and key in aliases and key not in seen:
+        seen.add(key)
+        key = aliases[key]
+    return key
+
 items = rd(site / 'items.json') if (site / 'items.json').exists() else []
 item_key = {norm(i['n']): i['k'] for i in items}
 by_norm = collections.defaultdict(list)
@@ -115,7 +126,7 @@ for idx, r in enumerate(recs):
         bn = disp[9:]
         cands += [norm(bn + 'galarian'), norm('galarian' + bn), norm(bn + 'galar')]
     nk = [k for c in cands for k in by_norm.get(c, [])]
-    sk = set(f['species']) if f else set()
+    sk = {canonical(k) for k in f['species']} if f else set()
     pick, how = None, None
     if set(nk) & sk:
         pick, how = sorted(set(nk) & sk)[0], 'name+script'
@@ -128,7 +139,7 @@ for idx, r in enumerate(recs):
         notes['species taken from the script (name not found in the Pokedex)'].append(r['name'])
     if pick and pick not in names:
         errors.append('species missing from the Pokedex: %s' % pick)
-    bm = [x for x in (f['battles'] if f else []) if x['species'] == pick]
+    bm = [x for x in (f['battles'] if f else []) if canonical(x['species']) == pick]
     lv = [x['level'] for x in bm]
     lvl_state = 'verified' if r['level'] in lv else 'differs' if lv else 'not in script'
     if lvl_state == 'differs':
