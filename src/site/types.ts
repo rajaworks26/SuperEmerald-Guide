@@ -46,3 +46,6 @@ export type ShopCounter = { floor: string; label: string; stages: ShopStage[] };
 export type Shop = { id: string; region: string; city: string; name: string; link: string | null; counters: ShopCounter[] };
 export type ShopList = { regions: string[]; shops: Shop[] };
 export type PlaceItemsData = Record<string, { items: Array<{ k: string; how: string; sub: string; n: number }>; shops: Array<{ id: string; name: string }> }>;
+export type LegendGate = { kind: string; region?: string };
+export type LegendEnc = { id: string; species: string; level: number; tab: string; mythical: boolean; place: string; sub: string; link: string | null; coords: number[][]; held: string[]; region: string; req: { text: string; known: boolean; gates: LegendGate[]; items: Array<{ name: string; key: string | null }> }; how: string; name: string; variants: number };
+export type LegendData = { upstream: string; counts: Record<string, number>; encounters: LegendEnc[] };
