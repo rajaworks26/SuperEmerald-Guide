@@ -240,10 +240,20 @@ for n, l in labels.items():
             ignored += 1
             continue
         how, extra = (None, {})
+        if 'special SE_KurtMakeBalls' in below:
+            v4 = re.search('setvar\\s+VAR_0x8004\\s*,\\s*(ITEM_\\w+)', body)
+            v5 = re.search('setvar\\s+VAR_0x8005\\s*,\\s*(ITEM_\\w+)', body)
+            if v4 and v5 and t == v4.group(1):
+                ignored += 1
+                continue
+            if v4 and v5 and t == v5.group(1):
+                how, extra = ('exchange', {'give': [{'item': canon(v4.group(1)), 'qty': 1}], 'note': 'One berry per ball, up to 99 at a time'})
+        if how is None and 'SE_RydelGiveCombinedBike' in below and re.search('msgreceiveditem\\s+\\w+\\s*,\\s*%s\\b' % t, body):
+            how, extra = ('exchange', {'give': [{'item': b_, 'qty': 1, 'alt': True} for b_ in ('ITEM_MACH_BIKE', 'ITEM_ACRO_BIKE') if b_ in universe], 'note': "After completing both of Rydel's errands"})
         bpm = re.search('setitemandprice\\s+%s\\s*,\\s*(\\w+)' % t, body)
         if bpm and T.rv(bpm.group(1)) is not None and 'TakeFrontierBattlePoints' in below + ''.join((labels[x]['text'] for x in labels if labels[x]['file'] == l['file'])):
             how, extra = ('bp', {'bp': T.rv(bpm.group(1))})
-        verb = '(?:giveitem\\w*|additem|finditem)\\s+(?:\\w+\\s*,\\s*)?%s\\b' % t
+        verb = '(?:(?:giveitem\\w*|additem|finditem)\\s+(?:\\w+\\s*,\\s*)?|msgreceiveditem\\s+\\w+\\s*,\\s*)%s\\b' % t
         mv = re.search('setvar\\s+(VAR_\\w+)\\s*,\\s*%s\\b' % t, body)
         rc, rm = (re.search('removecoins\\s+(\\w+)', body), re.search('removemoney\\s+(\\w+)', body))
         scope = body + '\n' + '\n'.join(anc) + '\n' + below
@@ -296,6 +306,7 @@ for n, l in labels.items():
             held[it].append({'k': em.group(2), 'slot': 'gift' if gm_ else 'event', 'pct': 100, 'boosted': 100, 'wild': False, 'event': not gm_, 'gift': gm_, 'map': T.map_id.get(dn)})
 tables, tbl_summary, cand = ([], collections.Counter(), collections.defaultdict(list))
 contest_n = 0
+RULES = {'Bug-Catching Contest': 'Chosen at random from the prize pool for your placement', 'Pokémon World Tournament': 'Awarded once per cup, the first time you win it'}
 RW = re.compile('(pwt|contest|frontier|pyramid|pike|tower|lottery|safari|trainer_hill|game_corner|prize|reward|battle_tent|daycare)')
 for p in sorted((UP / 'src').glob('**/*.c')):
     s = strip_c(txt(p))
@@ -306,12 +317,12 @@ for p in sorted((UP / 'src').glob('**/*.c')):
             tbl_summary[p.name] += 1
             used = len(re.findall('\\b%s\\s*\\[' % re.escape(m.group(1)), s)) >= 2
             if p.name in ('bug_contest.c', 'se_pwt.c') and used and re.search('Reward|Prize', m.group(1)):
-                src_name = 'Bug-Catching Contest' if p.name == 'bug_contest.c' else 'Pokémon World Tournament'
+                src_name = 'Bug-Catching Contest' if p.name == 'bug_contest.c' else 'Pok\u00e9mon World Tournament'
                 des = re.findall('\\[(\\w+)\\]\\s*=\\s*(ITEM_\\w+)', b)
                 pl = re.search('(First|Second|Third|Fourth|Fifth)', m.group(1))
                 for key_, it_ in (des or [(pl.group(1) + ' place' if pl else m.group(1), x_) for x_ in re.findall('\\bITEM_\\w+', b)]):
                     if canon(it_) in universe:
-                        acq[canon(it_)].append({'how': 'event_reward', 'source': src_name, 'detail': key_ if not des else pretty(re.sub('^.*?CUP_', '', key_)), 'table': m.group(1), 'map': None})
+                        acq[canon(it_)].append({'how': 'event_reward', 'source': src_name, 'detail': key_ if not des else pretty(re.sub('^.*?CUP_', '', key_)), 'table': m.group(1), 'map': None, 'rule': RULES[src_name]})
                         contest_n += 1
             elif RW.search(p.name) and len(re.findall('\\b%s\\b' % re.escape(m.group(1)), s)) > 1:
                 for it in dict.fromkeys(its):
@@ -414,13 +425,112 @@ for n, l in labels.items():
             if full not in alts:
                 alts.append(full)
         for dn in org:
-            shops.append({'script': n, 'list': lab, 'kind': kind, 'deco': kind.startswith('pokemartdecoration'), 'map': T.map_id.get(dn), 'npc': T.npc_for(n, dn), 'alts': alts, 'items': its})
+            shops.append({'dn': dn, 'script': n, 'list': lab, 'kind': kind, 'deco': kind.startswith('pokemartdecoration'), 'map': T.map_id.get(dn), 'npc': T.npc_for(n, dn), 'alts': alts, 'items': its})
 dyn = [str(p.relative_to(UP)) for p in sorted((UP / 'src').glob('shop_criteria*')) + sorted((UP / 'include').glob('shop_criteria*'))]
-buy = {}
-for s in [x for x in shops if not x['deco']]:
-    for it in s['items']:
-        if it in universe and defn[it]['price']:
-            buy[it] = defn[it]['price']
+mach_item = {m_['item']: m_ for m_ in T.machines.values()}
+
+def ordinal(n_):
+    return '%d%s' % (n_, 'th' if 10 <= n_ % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n_ % 10, 'th'))
+
+def cond_text(c_):
+    if c_['k'] == 'flag' and c_['op'] == 'set':
+        mb = re.search('BADGE0?(\\d+)', c_['n'])
+        if mb:
+            reg_ = 'Johto ' if re.search('JOHTO|HNS', c_['n']) else 'Sinnoh ' if 'SINNOH' in c_['n'] else 'Kanto ' if 'KANTO' in c_['n'] else 'Hoenn '
+            return 'After earning the %s %sBadge' % (ordinal(int(mb.group(1))), reg_)
+        if c_['n'] == 'FLAG_IS_CHAMPION':
+            return 'After clearing the Hoenn League'
+        return 'Requires story progress'
+    if c_['k'] == 'var' and c_['op'] in ('eq', 'ge', 'gt'):
+        return 'Requires story progress'
+    return None
+
+def req_text(alts):
+    outs = []
+    for a_ in alts:
+        ts = []
+        for c_ in a_:
+            t_ = cond_text(c_)
+            if t_ and t_ not in ts:
+                ts.append(t_)
+        if len(ts) > 1 and 'Requires story progress' in ts:
+            ts.remove('Requires story progress')
+        s_ = ' and '.join(ts)
+        if s_ and s_ not in outs:
+            outs.append(s_)
+    return ' or '.join(outs)
+
+def shop_root(n, dn):
+    seen_, q_ = ({n}, [n])
+    while q_:
+        x_ = q_.pop(0)
+        if dn in T.roots.get(x_, ()):
+            return x_
+        for p_ in sorted(parents.get(x_, ())):
+            if p_ not in seen_:
+                seen_.add(p_)
+                q_.append(p_)
+    return n
+
+def entry_of(it, cur, price):
+    if it in mach_item:
+        return {'k': it, 'tm': mach_item[it]['id'], 'move': mach_item[it]['move'], 'price': mach_item[it]['price'] or None, 'cur': cur}
+    if it in universe:
+        return {'k': it, 'price': price if price is not None else (defn[it]['price'] or None), 'cur': cur}
+    return None
+groups = collections.OrderedDict()
+for s in [x for x in shops if not x['deco'] and x['map']]:
+    root_ = shop_root(s['script'], s['dn'])
+    g_ = groups.setdefault((s['map'], root_), {'map': s['map'], 'root': root_, 'stages': []})
+    sig = (s['list'], json.dumps(s['alts'], sort_keys=True))
+    if sig not in [x_['sig'] for x_ in g_['stages']]:
+        g_['stages'].append({'sig': sig, 'alts': s['alts'], 'items': s['items']})
+pay = collections.defaultdict(list)
+for k, v in acq.items():
+    for a_ in v:
+        if a_['how'] in ('bp', 'coins') and a_.get('map'):
+            pay[(a_['map'], a_['how'])].append((k, a_['bp'] if a_['how'] == 'bp' else a_['coins']))
+for (mp_, how_), lst_ in pay.items():
+    groups[(mp_, 'pay_' + how_)] = {'map': mp_, 'root': 'pay_' + how_, 'cur': 'BP' if how_ == 'bp' else 'coins', 'stages': [{'sig': ('p', how_), 'alts': [[]], 'items': [], 'pay': lst_}]}
+by_map = collections.Counter((g_['map'] for g_ in groups.values()))
+sh_idx = collections.OrderedDict()
+for (mp_, root_), g_ in groups.items():
+    w_ = T.where(mp_)
+    l_ = T.locs.get(mp_, {})
+    pl_ = T.places.get(T.map_place.get(mp_)) if T.map_place.get(mp_) else None
+    city = (pl_ or {}).get('n') or l_.get('n') or w_['place']
+    cur_ = g_.get('cur', '\u20bd')
+    name = w_['place'] + (' Prize Counter' if cur_ == 'coins' else ' Exchange Counter' if cur_ == 'BP' else '')
+    label = ''
+    if by_map[mp_] > 1 and not g_.get('cur'):
+        label = re.sub('(?<=[a-z])(?=[A-Z])', ' ', re.sub('\\d+$', '', re.sub('^.*?EventScript_', '', root_).replace('_', ' '))).strip()
+    stages_ = sorted(g_['stages'], key=lambda s_: (len(s_['items']), len(json.dumps(s_['alts']))))
+    out_st, seen_it = ([], set())
+    for s_ in stages_:
+        ents = []
+        if s_.get('pay'):
+            ents = [e_ for e_ in (entry_of(i_, cur_, pr_) for i_, pr_ in s_['pay']) if e_]
+        else:
+            ents = [e_ for e_ in (entry_of(i_, '\u20bd', None) for i_ in s_['items']) if e_]
+        new_ = [e_ for e_ in ents if e_['k'] not in seen_it]
+        if not new_ and out_st:
+            continue
+        out_st.append({'req': req_text(s_['alts']), 'added': bool(out_st), 'items': new_})
+        seen_it.update((e_['k'] for e_ in new_))
+    if not out_st:
+        continue
+    key_ = (w_['region'], city, name)
+    sh = sh_idx.setdefault(key_, {'id': re.sub('[^a-z0-9]+', '-', (w_['region'] + ' ' + city + ' ' + name).lower()).strip('-'), 'region': w_['region'], 'city': city, 'name': name, 'link': w_['link'], 'counters': []})
+    sh['counters'].append({'floor': w_['sub'], 'label': label, 'stages': out_st})
+shop_list = sorted(sh_idx.values(), key=lambda x_: (x_['region'], x_['city'], x_['name']))
+item_shops = collections.defaultdict(list)
+for sh in shop_list:
+    for ct in sh['counters']:
+        for stg in ct['stages']:
+            for e_ in stg['items']:
+                if 'tm' not in e_:
+                    item_shops[e_['k']].append({'id': sh['id'], 'name': sh['name'], 'city': sh['city'], 'region': sh['region'], 'floor': ct['floor'], 'counter': ct['label'], 'req': stg['req'], 'price': e_['price'], 'cur': e_['cur']})
+buy = {k_: v_[0]['price'] for k_, v_ in item_shops.items() if v_[0]['cur'] == '\u20bd' and v_[0]['price']}
 cats = {}
 evo_items = set(evo_use)
 
@@ -461,6 +571,7 @@ def category(k, d):
 rm_ = re.search('VAR_SE_MEGA_RING_STATE[^\\n]*?(\\d+)\\s*=\\s*Mega Ring received', txt(UP / 'include/constants/vars.h'))
 uses_ring = 'VAR_SE_MEGA_RING_STATE' in txt(UP / 'src/event_object_movement.c')
 ring_unlock = {'k': 'var', 'n': 'VAR_SE_MEGA_RING_STATE', 'op': 'ge', 'v': rm_.group(1)} if rm_ and uses_ring else None
+ring_text = 'Overworld Mega Stones stay hidden until Steven gives you the Mega Ring after you defeat Norman' if ring_unlock else None
 ring_n = 0
 rows, raw_cat = ([], collections.defaultdict(collections.Counter))
 for k in universe:
@@ -468,6 +579,7 @@ for k in universe:
     cats[k] = category(k, d)
     raw_cat[cats[k]][d['f'].get('sortType', d['f'].get('pocket', '-'))] += 1
 site.joinpath('items').mkdir(parents=True, exist_ok=True)
+details = {}
 unsellable = lambda d: d['f'].get('importance', '0') not in ('0', None) or not d['price']
 for k in sorted(universe, key=lambda x: defn[x]['n']):
     d = defn[k]
@@ -479,15 +591,32 @@ for k in sorted(universe, key=lambda x: defn[x]['n']):
             r_['unlock'] = ring_unlock
             ring_n += 1
         recs.append(r_)
-    shp = [s for s in shops if k in s['items'] and not s['deco']]
+    shp = item_shops.get(k, [])
     detail = {'k': k, 'n': d['n'], 'cat': cats[k], 'd': d['d'], 'buy': buy.get(k), 'sell': None if unsellable(d) or not sell_div else d['price'] // sell_div, 'hold': {'effect': d['f'].get('holdEffect'), 'param': d['f'].get('holdEffectParam')} if d['f'].get('holdEffect') not in (None, 'HOLD_EFFECT_NONE') else None,
-              'acq': recs, 'shops': [{'script': s['script'], 'map': s['map'], 'alts': s['alts'], 'list': s['list']} for s in shp],
-              'held_by': held.get(k, []), 'evo': evo_use.get(k, []), 'mega': [m for m in mega if m['item'] == k], 'mega_unlock': ring_unlock if any(('unlock' in r_ for r_ in recs)) else None, 'candidates': cand.get(k, []), 'shop_criteria': d['f'].get('shopCriteriaFunc')}
+              'acq': recs, 'shops': shp,
+              'held_by': [h_ for h_ in held.get(k, []) if h_['wild'] or h_.get('event') or h_.get('gift')], 'evo': evo_use.get(k, []), 'mega': [m for m in mega if m['item'] == k], 'mega_unlock': ring_text if any(('unlock' in r_ for r_ in recs)) else None, 'candidates': cand.get(k, []), 'shop_criteria': d['f'].get('shopCriteriaFunc')}
+    details[k] = detail
     (site / 'items' / (k + '.json')).write_text(json.dumps(detail, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
-    regs = sorted({r['region'] for r in recs if r.get('region')} | {T.where(s['map'])['region'] for s in shp if s['map']})
+    regs = sorted({r['region'] for r in recs if r.get('region')} | {s['region'] for s in shp})
     rows.append({'k': k, 'n': d['n'], 'c': cats[k], 'd': d['d'], 'b': buy.get(k), 'r': regs})
 (site / 'items.json').write_text(json.dumps(rows, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
-(site / 'shops.json').write_text(json.dumps({'shops': shops, 'dynamic_sources': dyn}, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
+(site / 'shops.json').write_text(json.dumps({'regions': ['Hoenn', 'Kanto', 'Sevii Islands', 'Johto', 'Sinnoh'], 'shops': shop_list}, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
+(site / 'mega.json').write_text(json.dumps({'unlock': ring_text, 'links': mega}, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
+held_sp = collections.defaultdict(list)
+for k_, hs_ in held.items():
+    for h_ in hs_:
+        if h_['wild'] or h_.get('event') or h_.get('gift'):
+            held_sp[h_['k']].append({'item': k_, 'slot': h_['slot'], 'pct': h_['pct'], 'boosted': h_['boosted'], 'event': bool(h_.get('event')), 'gift': bool(h_.get('gift'))})
+(site / 'held.json').write_text(json.dumps({'boost': ' or '.join((pretty(a_, 'ABILITY_') for a_ in boost_abilities)), 'species': held_sp}, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
+ipl = collections.defaultdict(lambda: {'items': collections.Counter(), 'shops': []})
+for k_, d_ in details.items():
+    for a_ in d_['acq']:
+        if a_.get('link') and a_['how'] in ('pickup', 'hidden', 'gift', 'berry_tree', 'exchange', 'sale', 'event_pokemon', 'gift_pokemon'):
+            ipl[a_['link']]['items'][(k_, a_['how'], a_.get('sub') or '')] += 1
+for sh_ in shop_list:
+    if sh_['link']:
+        ipl[sh_['link']]['shops'].append({'id': sh_['id'], 'name': sh_['name']})
+(site / 'item_places.json').write_text(json.dumps({pid_: {'items': [{'k': kk[0], 'how': kk[1], 'sub': kk[2], 'n': nn} for kk, nn in sorted(v_['items'].items())], 'shops': v_['shops']} for pid_, v_ in ipl.items()}, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
 has_acq = lambda k: bool(acq.get(k) or [s for s in shops if k in s['items']] or [h for h in held.get(k, []) if h['wild']])
 megas = [k for k in universe if cats[k] == 'Mega Stones']
 ev_lines = [(l.strip()) for p in (UP / 'src/event_object_movement.c',) for l in txt(p).splitlines() if 'MEGA_RING' in l or 'SFR_ITEM' in l][:12]
@@ -524,8 +653,66 @@ for nm in ['Fire Stone', 'Linking Cord', 'Charizardite X', 'Charizardite Y', 'Lu
     ks = [k for k in universe if defn[k]['n'].lower() == nm.lower()]
     for k in ks:
         d = json.loads((site / 'items' / (k + '.json')).read_text(encoding='utf-8'))
-        L.append('- %s [%s] base price %s, sell %s, buy %s: %s; shops %s; wild holders %d; evolves %d' % (nm, d['cat'], defn[k]['price'], d['sell'], d['buy'], json.dumps([(a['how'], a.get('place'), a.get('sub'), a.get('region'), a.get('flag'), a.get('give'), a.get('coins')) for a in d['acq']][:8]), json.dumps([(s['script'], s['alts']) for s in d['shops']][:6]), sum((h['wild'] for h in d['held_by'])), len(d['evo'])))
+        L.append('- %s [%s] base price %s, sell %s, buy %s: %s; shops %s; wild holders %d; evolves %d' % (nm, d['cat'], defn[k]['price'], d['sell'], d['buy'], json.dumps([(a['how'], a.get('place'), a.get('sub'), a.get('region'), a.get('flag'), a.get('give'), a.get('coins')) for a in d['acq']][:8]), json.dumps([(s['name'], s['floor'], s['req'], s['price'], s['cur']) for s in d['shops']][:6]), sum((h['wild'] for h in d['held_by'])), len(d['evo'])))
     if not ks:
         L.append('- %s: no definition found' % nm)
+errors = []
+need = lambda c_, m_: None if c_ else errors.append(m_)
+REGS = {'Hoenn', 'Kanto', 'Sevii Islands', 'Johto', 'Sinnoh', 'Other'}
+RAWID = 'ITEM_|SPECIES_|MOVE_|ABILITY_|FLAG_|VAR_|MAP_|BERRY_TREE|EventScript'
+CATS_OK = ['Mega Stones', 'Evolution Stones', 'Evolution Items', 'Held Items', 'Key Items', 'Pok\u00e9 Balls', 'Medicine', 'Berries', 'Fossils', 'Z-Crystals', 'Tera Shards', 'Nature Mints', 'Battle Items', 'Vitamins', 'Treasures', 'Other']
+iks = {r_['k'] for r_ in rows}
+need(rows and len(iks) == len(rows), 'the item directory is empty or repeats an item')
+need(all((r_['n'] and r_['c'] in CATS_OK for r_ in rows)), 'an item has no name or an unknown category')
+need(not any((re.match('(TM|HM)[0-9]', r_['n']) for r_ in rows)), 'a TM or HM is in the item directory')
+need(not any((re.search(RAWID, r_['n'] + ' ' + r_['d']) for r_ in rows)), 'an item name or description contains an internal identifier')
+bad_ = collections.Counter()
+for k_, d_ in details.items():
+    bad_['zero price'] += (d_['buy'] == 0) + (d_['sell'] == 0)
+    bad_['sell above buy'] += bool(d_['buy'] and d_['sell'] and d_['sell'] > d_['buy'])
+    for a_ in d_['acq']:
+        bad_['broken location link'] += bool(a_.get('link')) and a_['link'] not in T.places
+        bad_['unknown region'] += bool(a_.get('region')) and a_['region'] not in REGS
+        bad_['unknown exchange item'] += sum((1 for g_ in a_.get('give', []) if g_['item'] and g_['item'] not in iks))
+        bad_['internal text'] += bool(re.search(RAWID, str(a_.get('note', '')) + str(a_.get('npc', '')) + str(a_.get('rule', ''))))
+    for e_ in d_['evo']:
+        bad_['evolution species missing'] += (e_['from'] not in names) + (bool(e_['to']) and e_['to'] not in names)
+    for h_ in d_['held_by']:
+        bad_['holder species missing'] += h_['k'] not in names
+    for m_ in d_['mega']:
+        bad_['self-referencing mega link'] += m_['base'] == m_['form']
+        bad_['mega species missing'] += (m_['base'] not in names) + (m_['form'] not in names)
+sids = [s_['id'] for s_ in shop_list]
+need(len(set(sids)) == len(sids), 'a shop id repeats')
+for s_ in shop_list:
+    bad_['unknown shop region'] += s_['region'] not in REGS
+    bad_['broken shop link'] += bool(s_['link']) and s_['link'] not in T.places
+    bad_['shop without counters'] += not s_['counters']
+    for c_ in s_['counters']:
+        bad_['counter without stages'] += not c_['stages']
+        for i_, st_ in enumerate(c_['stages']):
+            bad_['first stage marked as added'] += (i_ == 0 and st_['added'])
+            bad_['internal text in requirement'] += bool(re.search(RAWID, st_['req']))
+            bad_['empty stage'] += not st_['items']
+            ks_ = [e_['k'] for e_ in st_['items']]
+            bad_['repeated item in a stage'] += len(ks_) != len(set(ks_))
+            for e_ in st_['items']:
+                bad_['shop item unknown'] += not (e_['k'] in iks or e_.get('tm') in T.machines)
+                bad_['shop price missing or zero'] += not e_['price'] and 'tm' not in e_
+                bad_['unknown currency'] += e_['cur'] not in ('\u20bd', 'BP', 'coins')
+for d_ in details.values():
+    for s_ in d_['shops']:
+        bad_['item shop reference broken'] += s_['id'] not in sids
+for l_ in mega:
+    bad_['mega item missing'] += l_['item'] not in iks or cats.get(l_['item']) != 'Mega Stones'
+    bad_['mega link species missing'] += (l_['base'] not in names) + (l_['form'] not in names)
+for sp_, hs_ in held_sp.items():
+    bad_['held species missing'] += sp_ not in names
+    bad_['held item missing'] += sum((1 for h_ in hs_ if h_['item'] not in iks))
+for key_, v_ in bad_.items():
+    need(not v_, '%s: %d' % (key_, v_))
+need(len(T.machines) == len(T.tms) + len(T.hms) and (site / 'tms.json').exists(), 'the TM and HM data is missing')
+L += ['', '## Validation', '- Errors: %d' % len(errors)] + ['- ' + e_ for e_ in errors[:40]]
 (root / 'ITEM_REPORT.md').write_text('\n'.join(L) + '\n', encoding='utf-8')
 print('\n'.join(L))
+sys.exit(1 if errors else 0)
