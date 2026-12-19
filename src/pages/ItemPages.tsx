@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useJson } from '../site/data';
 import type { HeldData, ItemAcq, ItemDetail, ItemRow, MegaData, Names, PlaceItemsData } from '../site/types';
+import { ItemEncounters } from './LegendaryPages';
 import { Async, Crumbs, Field, Pager, REGIONS, Sel, SpeciesLink, setQuery } from '../site/ui';
 const SIZE = 50;
 const CATS = ['Mega Stones', 'Evolution Stones', 'Evolution Items', 'Held Items', 'Key Items', 'Poké Balls', 'Medicine', 'Berries', 'Fossils', 'Z-Crystals', 'Tera Shards', 'Nature Mints', 'Battle Items', 'Vitamins', 'Treasures', 'Other'];
@@ -182,6 +183,7 @@ return (
 </ul>
 </>
 )}
+<ItemEncounters k={it.k} />
 {held.length > 0 && (
 <>
 <h2>Held by Pokémon</h2>

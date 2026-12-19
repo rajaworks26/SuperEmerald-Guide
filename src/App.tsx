@@ -9,6 +9,7 @@ import { AbilitiesPage, AbilityPage, MovePage, MovesPage } from './pages/MoveAbi
 import { TmsPage } from './pages/TmPages';
 import { ItemPage, ItemsPage, PlaceItems } from './pages/ItemPages';
 import { ShopPage, ShopsPage } from './pages/ShopPages';
+import { LegendariesPage, PlaceEncounters } from './pages/LegendaryPages';
 
 const SECTIONS: Array<{ label: string; path: string }> = [
 { label: 'Pokédex', path: 'pokedex' },
@@ -60,12 +61,14 @@ else if (section === 'locations') content = detail ? (
 <>
 <LocationPage key={detail} id={detail} />
 <PlaceItems key={'items-' + detail} id={detail} />
+<PlaceEncounters key={'lg-' + detail} id={detail} />
 </>
 ) : <LocationsPage key={route} query={query} />;
 else if (section === 'moves') content = detail ? <MovePage key={detail} k={detail} /> : <MovesPage key={route} query={query} />;
 else if (section === 'abilities') content = detail ? <AbilityPage key={detail} k={detail} /> : <AbilitiesPage key={route} query={query} />;
 else if (section === 'items') content = detail ? <ItemPage key={detail} k={detail} /> : <ItemsPage key={route} query={query} />;
 else if (section === 'shops') content = detail ? <ShopPage key={detail} id={detail} /> : <ShopsPage key={route} query={query} />;
+else if (section === 'legendaries') content = <LegendariesPage key={route} query={query} />;
 else if (section === 'tms-and-hms') content = <TmsPage key={route} query={query} />;
 else if (section === 'about-and-credits') {
 content = (
@@ -81,7 +84,8 @@ Pokémon Super Emerald is created by LiderMorti00 and contributors. The official
 Data version: Pokédex build {meta?.build_id ?? 'unknown'}, upstream commit {meta?.upstream_commit ?? 'unknown'}
 {meta?.upstream_commit_date ? ' (' + meta.upstream_commit_date + ')' : ''}.
 </p>
-<p>Gifts, trades, trainers, static encounters and story progression are not documented yet.</p>
+<p>The legendary and static encounter list was compiled by the creator of Super Emerald, LiderMorti00, and checked against the game source.</p>
+<p>Gifts, trades, trainers and story progression are not documented yet.</p>
 </section>
 );
 } else if (current) {

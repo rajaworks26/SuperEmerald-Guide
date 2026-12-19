@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { genderText } from '../utils/format';
 import { useJson } from '../site/data';
 import type { AbilityRef, Enc, Evo, FormRef, HeldData, ItemRow, MegaData, MoveRow, Names, Species, TmRow } from '../site/types';
+import { SpeciesEncounters, useLegends } from './LegendaryPages';
 import { Async, Crumbs, FORM_LABEL, REGIONS, Sel, SpeciesLink, TypeBadges, dash, fmt, levels, pct, todText } from '../site/ui';
 const STATS = ['HP', 'Attack', 'Defense', 'Sp. Atk', 'Sp. Def', 'Speed'];
 function EvoText({ e, items }: { e: Evo; items: Record<string, string> }) {
@@ -183,6 +184,10 @@ const megaFrom = megaData.status === 'ready' ? megaData.data.links.filter((l) =>
 const megaOf = megaData.status === 'ready' ? megaData.data.links.filter((l) => l.form === s.k) : [];
 const heldRows = heldData.status === 'ready' ? (heldData.data.species[s.k] ?? []) : [];
 const heldBoost = heldData.status === 'ready' ? heldData.data.boost : '';
+const legends = useLegends();
+const allLegends = legends.status === 'ready' ? legends.data.encounters : [];
+const myLegends = allLegends.filter((x) => x.species === s.k);
+const legendKind = myLegends.some((x) => x.tab === 'roaming') ? 'roaming' : myLegends.some((x) => x.tab === 'static') ? 'static' : 'legendary';
 const links = (keys: string[]) => keys.map((x, i) => <span key={x + i}>{i > 0 && ', '}<SpeciesLink k={x} names={names} /></span>);
 const byRegion = new Map<string, Enc[]>();
 for (const e of s.enc) {
@@ -216,7 +221,8 @@ return (
 Mega Evolves from <SpeciesLink k={l.base} names={names} /> holding the <a href={'#/items/' + l.item}>{itemNames[l.item] ?? '…'}</a>.
 </p>
 ))}
-{!wild && s.evo_from.length === 0 && s.form !== 'transformation' && (
+{myLegends.length > 0 && <p>This Pokémon has a confirmed {legendKind} encounter (see below).</p>}
+{legends.status === 'ready' && myLegends.length === 0 && !wild && s.evo_from.length === 0 && s.form !== 'transformation' && (
 <p>Acquisition information has not yet been documented for this Pokémon. Gifts, trades, static encounters, eggs and shops are not covered yet, so this does not mean it is unobtainable.</p>
 )}
 </div>
@@ -294,6 +300,7 @@ Mega Evolves from <SpeciesLink k={l.base} names={names} /> holding the <a href={
 </ul>
 </>
 )}
+{myLegends.length > 0 && <SpeciesEncounters list={myLegends} all={allLegends} />}
 {heldRows.length > 0 && (
 <>
 <h2>Held items</h2>
