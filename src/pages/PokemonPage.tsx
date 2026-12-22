@@ -1,31 +1,119 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { genderText } from '../utils/format';
 import { useJson } from '../site/data';
-import type { AbilityRef, Enc, Evo, FormRef, HeldData, ItemRow, MegaData, MoveRow, Names, Species, TmRow } from '../site/types';
+import type { AbilityRef, AbilityRow, Enc, Evo, FormChange, FormChanges, FormRef, HeldData, ItemRow, LegendEnc, MegaData, MoveRow, Names, Species, TmRow } from '../site/types';
 import { SpeciesEncounters, useLegends } from './LegendaryPages';
 import { Async, Crumbs, FORM_LABEL, REGIONS, Sel, SpeciesLink, TypeBadges, dash, fmt, levels, pct, todText } from '../site/ui';
 const STATS = ['HP', 'Attack', 'Defense', 'Sp. Atk', 'Sp. Def', 'Speed'];
+function conditionText(v: unknown): string {
+const raw = fmt(v);
+if (!raw) return '';
+const region = raw.match(/REGION_(ALOLA|GALAR|HISUI|PALDEA|HOENN|KANTO|JOHTO|SINNOH)/);
+if (region) {
+const name = region[1].charAt(0) + region[1].slice(1).toLowerCase();
+return raw.includes('IF_NOT_REGION') ? 'outside ' + name : 'in ' + name;
+}
+return raw.replace(/[{}]/g, '').replace(/_/g, ' ').toLowerCase();
+}
 function EvoText({ e, items }: { e: Evo; items: Record<string, string> }) {
 const raw = typeof e.param === 'string' && e.param.startsWith('ITEM_') && items[e.param] ? e.param : null;
 const p = e.param_label ?? e.param_resolved ?? e.param;
+const cond = conditionText(e.conditions);
 return (
 <>
 {e.method_label}
 {raw ? <> (<a href={'#/items/' + raw}>{items[raw]}</a>)</> : p !== null && p !== undefined && p !== '' ? ' (' + fmt(p) + ')' : ''}
-{e.conditions ? ' – ' + fmt(e.conditions) : ''}
+{cond ? ' – ' + cond : ''}
 </>
 );
 }
-export default function PokemonPage({ k }: { k: string }) {
+function paramText(param: string, moves: Record<string, MoveRow>): string {
+if (param.startsWith('MOVE_')) return moves[param]?.n ?? param.replace('MOVE_', '').replace(/_/g, ' ').toLowerCase();
+if (param.startsWith('ABILITY_')) return param.replace('ABILITY_', '').replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
+if (param === 'DAY') return 'during the day';
+if (param === 'NIGHT') return 'at night';
+if (param === 'STATUS1_ICY_ANY') return 'while not frozen';
+if (/^\d+$/.test(param)) return '';
+return param.replace(/_/g, ' ').toLowerCase();
+}
+function ChangeText({ c, form, speciesName, itemNames, moves }: { c: FormChange; form: FormRef; speciesName: string; itemNames: Record<string, string>; moves: Record<string, MoveRow> }) {
+const item = c.item && c.item !== 'ITEM_NONE' ? <a href={'#/items/' + c.item}>{itemNames[c.item] ?? c.item.replace('ITEM_', '').replace(/_/g, ' ').toLowerCase()}</a> : null;
+const params = c.params.filter((x) => !x.startsWith('ITEM_')).map((x) => paramText(x, moves)).filter(Boolean);
+const extra = params.length ? ' (' + params.join(', ') + ')' : '';
+switch (c.method) {
+case 'FORM_CHANGE_ITEM_HOLD':
+return c.item === 'ITEM_NONE' || !item ? <>Default form when {speciesName} is not holding a form-changing item{extra}.</> : <>Hold the {item} to take this form{extra}.</>;
+case 'FORM_CHANGE_ITEM_USE':
+return <>Use the {item} on {speciesName}{extra}.</>;
+case 'FORM_CHANGE_ITEM_USE_MULTICHOICE':
+return <>Use the {item} and choose {form.label}.</>;
+case 'FORM_CHANGE_BATTLE_MEGA_EVOLUTION_ITEM':
+return <>Battle-only form. Mega Evolve in battle while holding the {item}.</>;
+case 'FORM_CHANGE_BATTLE_MEGA_EVOLUTION_MOVE':
+return <>Battle-only form. Mega Evolve in battle by using {params.join(', ') || 'the required move'}.</>;
+case 'FORM_CHANGE_BATTLE_PRIMAL_REVERSION':
+return <>Battle-only form. Primal Reversion activates in battle{item ? <> while holding the {item}</> : null}.</>;
+case 'FORM_CHANGE_BATTLE_ULTRA_BURST':
+return <>Battle-only form. Use Ultra Burst in battle{item ? <> while holding the {item}</> : null}.</>;
+case 'FORM_CHANGE_BATTLE_GIGANTAMAX':
+return <>Battle-only form. Gigantamax in battle.</>;
+case 'FORM_CHANGE_BATTLE_TERASTALLIZATION':
+return <>Battle-only form. Terastallize in battle.</>;
+case 'FORM_CHANGE_MOVE':
+return <>Change form by using {params.join(', ') || 'the required move'}.</>;
+default:
+return <>{c.method.replace('FORM_CHANGE_', '').replace(/_/g, ' ').toLowerCase().replace(/^./, (x) => x.toUpperCase())}{item ? <> with the {item}</> : null}{extra}.</>;
+}
+}
+function FormOverview({ speciesName, forms, sel, onPick, abilities, names, itemNames, moves, changes, legends }: { speciesName: string; forms: FormRef[]; sel: string; onPick: (k: string) => void; abilities: Record<string, AbilityRow>; names: Names; itemNames: Record<string, string>; moves: Record<string, MoveRow>; changes: FormChanges; legends: LegendEnc[] }) {
+if (forms.length <= 1) return null;
 return (
-<section>
-<Loader k={k} />
+<section aria-labelledby="forms-heading">
+<h2 id="forms-heading">Forms</h2>
+<p className="muted">Every form stays on this {speciesName} page. Select a form to see its full stats, locations and moves below.</p>
+<details open={forms.length <= 8}>
+<summary>All {forms.length} forms</summary>
+<div className="grid form-grid">
+{forms.map((form) => {
+const formChanges = changes[form.k] ?? [];
+const formLegends = legends.filter((e) => e.species === form.k);
+const abilityNames = (form.ab ?? []).map((a) => abilities[a]?.n ?? a).join(', ');
+const hiddenNames = (form.ha ?? []).map((a) => abilities[a]?.n ?? a).join(', ');
+const hasRoute = (form.e ?? 0) > 0 || (form.evo_from?.length ?? 0) > 0 || formChanges.length > 0 || formLegends.length > 0;
+return (
+<article key={form.k} className={'card form-card' + (sel === form.k ? ' selected' : '')}>
+<h3>{form.dn}</h3>
+<p className="muted">{speciesName} · {form.label} form{form.note ? ' · ' + form.note : ''}</p>
+<TypeBadges types={form.t ?? []} />
+<p><strong>BST:</strong> {form.bst ?? '—'}{abilityNames ? <><br /><strong>Abilities:</strong> {abilityNames}</> : null}{hiddenNames ? <><br /><strong>Hidden:</strong> {hiddenNames}</> : null}</p>
+<ul>
+{(form.e ?? 0) > 0 && <li>Found in the wild{(form.r?.length ?? 0) ? ' in ' + form.r?.join(', ') : ''}{(form.places ?? 0) ? ' (' + form.places + ' ' + (form.places === 1 ? 'location' : 'locations') + ')' : ''}.</li>}
+{(form.evo_from ?? []).map((e, i) => <li key={'from' + i}>Evolves from <SpeciesLink k={e.source ?? ''} names={names} />: <EvoText e={e} items={itemNames} />.</li>)}
+{(form.evo_to ?? []).map((e, i) => <li key={'to' + i}>Evolves into <SpeciesLink k={e.to ?? ''} names={names} />: <EvoText e={e} items={itemNames} />.</li>)}
+{formChanges.map((c, i) => <li key={'change' + i}><ChangeText c={c} form={form} speciesName={speciesName} itemNames={itemNames} moves={moves} /></li>)}
+{formLegends.map((e) => <li key={e.id}>{e.tab === 'roaming' ? 'Roaming encounter' : 'Legendary or static encounter'}: {e.link ? <a href={'#/locations/' + e.link}>{e.place}{e.sub ? ' – ' + e.sub : ''}</a> : e.place + (e.sub ? ' – ' + e.sub : '')}, {e.region}, level {e.level}.</li>)}
+{form.form === 'transformation' && formChanges.length === 0 && <li>Battle-only transformation. It is not an independently obtainable Pokémon.</li>}
+{!hasRoute && form.form !== 'transformation' && <li>No obtainable route is documented for this form in the current patch data.</li>}
+</ul>
+<button type="button" onClick={() => onPick(form.k)} aria-pressed={sel === form.k}>{sel === form.k ? 'Selected form' : 'View ' + form.label + ' form'}</button>
+</article>
+);
+})}
+</div>
+</details>
 </section>
 );
 }
-function Loader({ k }: { k: string }) {
+export default function PokemonPage({ k, query }: { k: string; query?: URLSearchParams }) {
+return (
+<section>
+<Loader k={k} form={query?.get('form') ?? ''} />
+</section>
+);
+}
+function Loader({ k, form }: { k: string; form: string }) {
 const sp = useJson<Species>('species/' + k + '.json');
-return <Async load={sp}>{(s) => <Entry key={s.base ?? s.k} k={s.base ?? s.k} initial={k} />}</Async>;
+return <Async load={sp}>{(s) => <Entry key={(s.base ?? s.k) + ':' + (form || k)} k={s.base ?? s.k} initial={form || k} />}</Async>;
 }
 function Entry({ k, initial }: { k: string; initial: string }) {
 const main = useJson<Species>('species/' + k + '.json');
@@ -33,10 +121,10 @@ const names = useJson<Names>('names.json');
 const mv = useJson<Record<string, MoveRow>>('moves.json');
 return <Async load={main}>{(m) => <Async load={names}>{(nm) => <Async load={mv}>{(mvs) => <Shell m={m} names={nm} moves={mvs} initial={initial} />}</Async>}</Async>}</Async>;
 }
-function FormPicker({ forms, sel, onPick }: { forms: FormRef[]; sel: string; onPick: (k: string) => void }) {
-if (forms.length <= 8) {
+function FormPicker({ forms, sel, onPick, typeSelector }: { forms: FormRef[]; sel: string; onPick: (k: string) => void; typeSelector?: boolean }) {
+if (typeSelector || forms.length <= 8) {
 return (
-<div className="tabs" role="tablist" aria-label="Forms">
+<div className="tabs" role="tablist" aria-label={typeSelector ? 'Type' : 'Forms'}>
 {forms.map((f) => (
 <button key={f.k} type="button" role="tab" aria-selected={sel === f.k} className={sel === f.k ? 'on' : ''} onClick={() => onPick(f.k)}>
 {f.label}
@@ -55,9 +143,17 @@ function Shell({ m, names, moves, initial }: { m: Species; names: Names; moves: 
 const forms = m.forms ?? [];
 const [sel, setSel] = useState<string>(forms.some((f) => f.k === initial) ? initial : m.k);
 const cur = useJson<Species>('species/' + sel + '.json');
-const pick = (key: string) => {
+const abilitiesLoad = useJson<Record<string, AbilityRow>>('abilities.json');
+const changesLoad = useJson<FormChanges>('form_changes.json');
+const itemsLoad = useJson<ItemRow[]>('items.json');
+const legendsLoad = useLegends();
+const detailsRef = useRef<HTMLDivElement>(null);
+const selected = forms.find((f) => f.k === sel);
+const typeSelector = m.num === 493 || m.num === 773;
+const pick = (key: string, scroll = false) => {
 setSel(key);
-window.history.replaceState(null, '', '#/pokedex/' + key);
+window.history.replaceState(null, '', '#/pokedex/' + m.k + (key === m.k ? '' : '?form=' + encodeURIComponent(key)));
+if (scroll) window.setTimeout(() => detailsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
 };
 return (
 <>
@@ -65,8 +161,32 @@ return (
 <h1>
 {m.n} <span className="muted">#{m.num || '?'}</span>
 </h1>
-{forms.length > 1 && <FormPicker forms={forms} sel={sel} onPick={pick} />}
-<Async load={cur}>{(s) => <View s={s} names={names} moves={moves} />}</Async>
+{selected && selected.k !== m.k && <p className="note"><strong>{selected.dn}</strong> · {selected.label} form selected</p>}
+{forms.length > 1 && (
+<>
+{typeSelector && <h2>Type</h2>}
+<FormPicker forms={forms} sel={sel} onPick={(key) => pick(key)} typeSelector={typeSelector} />
+</>
+)}
+<Async load={abilitiesLoad}>{(abilities) => (
+<Async load={itemsLoad}>{(items) => (
+<FormOverview
+speciesName={m.n}
+forms={forms}
+sel={sel}
+onPick={(key) => pick(key, true)}
+abilities={abilities}
+names={names}
+itemNames={Object.fromEntries(items.map((r) => [r.k, r.n]))}
+moves={moves}
+changes={changesLoad.status === 'ready' ? changesLoad.data : {}}
+legends={legendsLoad.status === 'ready' ? legendsLoad.data.encounters : []}
+/>
+)}</Async>
+)}</Async>
+<div ref={detailsRef} id="form-details">
+<Async load={cur}>{(s) => <View s={s} names={names} moves={moves} changes={changesLoad.status === 'ready' ? changesLoad.data[s.k] ?? [] : []} selectedForm={selected} />}</Async>
+</div>
 </>
 );
 }
@@ -86,7 +206,7 @@ return Array.from(m.values());
 function EncRows({ rows }: { rows: Enc[] }) {
 return (
 <div className="table-wrap">
-<table>
+<table className="data-table encounter-table">
 <thead>
 <tr>
 <th scope="col">Location</th>
@@ -172,7 +292,7 @@ return (
 </ul>
 );
 }
-function View({ s, names, moves }: { s: Species; names: Names; moves: Record<string, MoveRow> }) {
+function View({ s, names, moves, changes, selectedForm }: { s: Species; names: Names; moves: Record<string, MoveRow>; changes: FormChange[]; selectedForm?: FormRef }) {
 const [filter, setFilter] = useState('');
 const tmData = useJson<TmRow[]>('tms.json');
 const tmOf: Record<string, string> = tmData.status === 'ready' ? Object.fromEntries(tmData.data.map((r) => [r.move, r.id])) : {};
@@ -216,8 +336,9 @@ return (
 {s.desc ? <p>{s.desc}</p> : <p className="muted">No Pokédex description is available for this entry.</p>}
 <div className="card">
 <h2>How to obtain</h2>
-{wild && <p>Found in the wild in {places} {places === 1 ? 'location' : 'locations'} (see below).</p>}
-{s.evo_from.length > 0 && <p>Evolves from {links(s.evo_from.map((e) => e.source ?? ''))}; obtaining it depends on the earlier form.</p>}
+{wild && <p>Found in the wild in {places} {places === 1 ? 'location' : 'locations'}{regionOrder.length ? ' across ' + regionOrder.join(', ') : ''} (see below).</p>}
+{s.evo_from.map((e, i) => <p key={'evo' + i}>Evolves from <SpeciesLink k={e.source ?? ''} names={names} />: <EvoText e={e} items={itemNames} />.</p>)}
+{changes.map((c, i) => <p key={'change' + i}><ChangeText c={c} form={selectedForm ?? { k: s.k, label: s.dn, dn: s.dn, note: s.form_note }} speciesName={s.n} itemNames={itemNames} moves={moves} /></p>)}
 {s.form === 'transformation' && <p>This is a battle-only transformation ({s.form_note}). It is not an independently obtainable Pokémon.</p>}
 {megaOf.map((l, i) => (
 <p key={'mo' + i}>
@@ -226,8 +347,8 @@ Mega Evolves from <SpeciesLink k={l.base} names={names} /> holding the <a href={
 ))}
 {myLegends.length > 0 && <p>Can be met as a {legendKind} Pokémon (see below).</p>}
 {myLegends.length === 0 && otherForms.length > 0 && <p>This form cannot be met as a legendary or static Pokémon itself. Another form ({links(otherForms)}) can; open that form to see where.</p>}
-{legends.status === 'ready' && myLegends.length === 0 && otherForms.length === 0 && !wild && s.evo_from.length === 0 && s.form !== 'transformation' && (
-<p>How to obtain this Pokémon has not been documented yet. That does not mean it cannot be obtained.</p>
+{legends.status === 'ready' && myLegends.length === 0 && otherForms.length === 0 && !wild && s.evo_from.length === 0 && changes.length === 0 && s.form !== 'transformation' && (
+<p>No obtainable route is documented for this form in the current patch data.</p>
 )}
 </div>
 <>
@@ -326,7 +447,7 @@ Mega Evolves from <SpeciesLink k={l.base} names={names} /> holding the <a href={
 <p className="muted">{s.official ? 'No level-up moves recorded.' : 'No level-up moves are recorded for this form.'}</p>
 ) : (
 <div className="table-wrap">
-<table>
+<table className="data-table move-table">
 <thead>
 <tr>
 <th scope="col">Level</th>

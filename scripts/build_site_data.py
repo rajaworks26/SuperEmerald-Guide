@@ -233,6 +233,14 @@ wr('species_index.json', index_rows)
 
 # ---------- moves and abilities
 mv_out = {}
+def clean_move_type(t):
+    t = str(t or '').strip()
+    m = re.fullmatch(r'(\d+)\s*>=\s*(\d+(?:\s*\+\s*\d+)?)\s*\?\s*Type\s+(\w+)\s*:\s*Type\s+(\w+)', t)
+    if m:
+        rhs = sum(int(x) for x in m.group(2).split('+'))
+        t = m.group(3) if int(m.group(1)) >= rhs else m.group(4)
+    t = re.sub(r'^Type\s+', '', t)
+    return 'Normal' if t == 'Mystery' else t
 cat_names = {'Phys': 'Physical', 'Spec': 'Special', 'Stat': 'Status'}
 lu_by, tm_by = collections.defaultdict(list), collections.defaultdict(list)
 for s in off['species']:
@@ -241,7 +249,7 @@ for s in off['species']:
     for mk in s['tm']:
         tm_by[mk].append(s['k'])
 for mk, v in moves.items():
-    mv_out[mk] = {'n': v['n'], 't': v['t'], 'c': cat_names.get(v['c'], v['c']), 'p': v['p'], 'a': v['a'], 'lu': len(lu_by.get(mk, [])), 'tm': len(tm_by.get(mk, []))}
+    mv_out[mk] = {'n': v['n'], 't': clean_move_type(v['t']), 'c': cat_names.get(v['c'], v['c']), 'p': v['p'], 'a': v['a'], 'lu': len(lu_by.get(mk, [])), 'tm': len(tm_by.get(mk, []))}
     wr('moves/' + mk + '.json', {'lu': sorted(lu_by.get(mk, []), key=lambda x: (x[1], x[0])), 'tm': sorted(tm_by.get(mk, []))})
 wr('moves.json', mv_out)
 ab_out = {k: {'n': v['n'], 'd': v.get('d') or None, 'normal': [], 'hidden': []} for k, v in abil.items()}

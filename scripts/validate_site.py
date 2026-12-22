@@ -38,6 +38,39 @@ for r in index:
         elif f['k'] != r['k'] and details[f['k']].get('base') != r['k']:
             bad += 1
 need(bad == 0, 'form lists do not match their records: ' + str(bad))
+
+# Form-aware Pokedex search data.
+need(all((r.get('forms') for r in index)), 'a Pokedex entry has no form metadata')
+need(all((any(f['k'] == r['k'] for f in r.get('forms', [])) for r in index)), 'a Pokedex entry does not include its main form in search metadata')
+need(sum((1 for r in index if r['num'] == 493)) == 1, 'Arceus does not have exactly one Pokedex entry')
+def form_of(num, label):
+    row = next((r for r in index if r['num'] == num), None)
+    return next((f for f in (row or {}).get('forms', []) if f['label'] == label), None)
+for num, label, aliases, types in [
+    (26, 'Alolan', {'Alolan Raichu', 'Raichu Alolan'}, {'Electric', 'Psychic'}),
+    (52, 'Galarian', {'Galarian Meowth', 'Meowth Galarian'}, {'Steel'}),
+    (570, 'Hisuian', {'Hisuian Zorua', 'Zorua Hisuian'}, {'Normal', 'Ghost'}),
+    (479, 'Wash', {'Rotom Wash'}, {'Electric', 'Water'}),
+    (493, 'Fire', {'Fire Arceus', 'Arceus Fire'}, {'Fire'}),
+]:
+    f = form_of(num, label)
+    need(bool(f), 'missing form metadata for #%d %s' % (num, label))
+    if f:
+        need(aliases <= set(f.get('aliases') or []), 'missing search aliases for #%d %s: %s' % (num, label, f.get('aliases')))
+        need(set(f.get('t') or []) == types, 'wrong search types for #%d %s: %s' % (num, label, f.get('t')))
+        need(bool(f.get('ab')), 'missing search abilities for #%d %s' % (num, label))
+changes_path = site / 'form_changes.json'
+need(changes_path.exists(), 'form_changes.json is missing')
+if changes_path.exists():
+    changes = rd(changes_path)
+    need(any((c.get('item') == 'ITEM_FLAME_PLATE' for c in changes.get('SPECIES_ARCEUS_FIRE', []))), 'Arceus Fire does not name the Flame Plate in form_changes.json')
+    need(any((c.get('item') == 'ITEM_ROTOM_CATALOG' for c in changes.get('SPECIES_ROTOM_WASH', []))), 'Rotom Wash does not name the Rotom Catalog in form_changes.json')
+    need(any((c.get('item') == 'ITEM_CHARIZARDITE_X' for c in changes.get('SPECIES_CHARIZARD_MEGA_X', []))), 'Mega Charizard X does not name Charizardite X in form_changes.json')
+items_path = site / 'items.json'
+if items_path.exists():
+    item_rows = rd(items_path)
+    need(not any(('{' in r['n'] + r['d'] or '}' in r['n'] + r['d'] for r in item_rows)), 'an item name or description contains an unresolved text placeholder')
+
 reach = {x['k'] for r in index for x in details[r['k']]['forms']}
 need(reach == all_keys, 'records not reachable from a directory entry: ' + str(len(all_keys - reach)))
 need(all((nums[k] == nums[v['base']] for k, v in fidx.items() if nums[k])), 'a grouped form has a different Dex number from its entry')
@@ -66,7 +99,7 @@ for p in (site / 'locations').glob('*.json'):
 new, empty_area = (set(), 0)
 for pl in places['places']:
     d = rd(site / 'places' / (pl['id'] + '.json'))
-    if not d['areas'] or not d['summary']:
+    if (not d['areas'] or not d['summary']) and pl.get('cat') != 'Special encounter':
         empty_area += 1
     sp = set()
     for a in d['areas']:
@@ -85,6 +118,9 @@ tm = rd(site / 'tms.json')
 expect = {'TM13': 'ICE_BEAM', 'TM26': 'EARTHQUAKE', 'TM35': 'FLAMETHROWER', 'TM51': 'ROOST', 'TM54': 'FALSE_SWIPE', 'TM70': 'DEFOG', 'TM76': 'STEALTH_ROCK', 'TM93': 'TERA_BLAST', 'HM01': 'CUT', 'HM02': 'FLY', 'HM03': 'SURF', 'HM04': 'STRENGTH', 'HM05': 'FLASH', 'HM06': 'ROCK_SMASH', 'HM07': 'WATERFALL', 'HM08': 'DIVE'}
 mvs = rd(site / 'moves.json')
 slugs = {p['id'] for p in places['places']}
+VALID_TYPES = {'Normal','Fire','Water','Electric','Grass','Ice','Fighting','Poison','Ground','Flying','Psychic','Bug','Rock','Ghost','Dragon','Dark','Steel','Fairy','Stellar'}
+need(all((m['t'] in VALID_TYPES for m in mvs.values())), 'a move has a raw or unknown type: ' + json.dumps(sorted({m['t'] for m in mvs.values() if m['t'] not in VALID_TYPES})[:8]))
+need(not any((re.search(r'\bSs\b|Stevens Room', e['place'] + ' ' + e['sub']) for r in tm for g in r['regions'] for e in g['entries'])), 'a TM location still uses Ss or Stevens Room')
 need(len({r['id'] for r in tm}) == len(tm), 'a TM or HM number appears twice')
 need(sum((r['kind'] == 'TM' for r in tm)) == 93, 'the number of TMs is not 93')
 need(sum((r['kind'] == 'HM' for r in tm)) == 8, 'the number of HMs is not 8')

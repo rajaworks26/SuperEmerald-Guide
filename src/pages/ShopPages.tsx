@@ -86,7 +86,7 @@ return (
 <div key={si}>
 {(st.added || st.req) && <p className="note">{st.added ? 'Added' + (st.req ? ': ' + st.req : ' later') : st.req}</p>}
 <div className="table-wrap">
-<table>
+<table className="data-table shops-table">
 <thead>
 <tr>
 <th scope="col">Item</th>

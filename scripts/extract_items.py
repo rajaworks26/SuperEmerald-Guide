@@ -21,6 +21,12 @@ def block(s, i):
     return s[i:]
 lit = lambda s: re.sub('\\s+', ' ', ''.join(re.findall(STR, s)).replace('\\n', ' ').replace('\\p', ' ').replace('\\l', ' ')).strip()
 
+def clean_item_text(x):
+    x = str(x or '')
+    x = x.replace('{POKEBLOCK}s', 'Pokéblocks').replace('{POKEBLOCK}', 'Pokéblock')
+    x = x.replace('{PKMN}', 'Pokémon').replace('{POKEMON}', 'Pokémon').replace('{PLAYER}', 'the player')
+    return x
+
 ih = pre(strip_c(txt(UP / 'include/constants/items.h')))
 alias = {}
 for m in re.finditer('#define\\s+(ITEM_\\w+)\\s+(ITEM_\\w+)\\s*$', ih, re.M):
@@ -66,9 +72,9 @@ for m in re.finditer('\\[(ITEM_\\w+)\\]\\s*=\\s*\\{', src):
     for f in re.finditer('\\.(\\w+)\\s*=\\s*([A-Za-z_]\\w*|\\d+)\\s*,', b):
         d['f'].setdefault(f.group(1), f.group(2))
     nm = re.search('\\.name\\s*=\\s*\\w+\\(\\s*' + STR, b)
-    d['n'] = lit(nm.group(0).split('(', 1)[1]) if nm else ''
+    d['n'] = clean_item_text(lit(nm.group(0).split('(', 1)[1])) if nm else ''
     ds = re.search('\\.description\\s*=\\s*(?:COMPOUND_STRING|_)\\(((?:\\s*"(?:[^"\\\\]|\\\\.)*"\\s*)+)\\)', b)
-    d['d'] = lit(ds.group(1)) if ds else strs.get((re.search('\\.description\\s*=\\s*(\\w+)', b) or [0, ''])[1], '')
+    d['d'] = clean_item_text(lit(ds.group(1)) if ds else strs.get((re.search('\\.description\\s*=\\s*(\\w+)', b) or [0, ''])[1], ''))
     pe = field(b, 'price')
     d['price'] = None
     if pe is not None:
@@ -108,16 +114,27 @@ for p in sorted((UP / 'src/data/pokemon/species_info').glob('**/*.h')):
 fc = pre(strip_c(txt(UP / 'src/data/pokemon/form_change_tables.h')))
 tabs = {m.group(1): m.group(2) for m in re.finditer('(\\w+)\\[\\]\\s*=\\s*\\{(.*?)\\n\\};', fc, re.S)}
 raw_mega, other_form, self_links = (set(), collections.Counter(), 0)
+form_changes = collections.defaultdict(list)
+_seen_form_changes = set()
+_REVERT_METHODS = {'FORM_CHANGE_TERMINATOR', 'FORM_CHANGE_FAINT', 'FORM_CHANGE_END_BATTLE', 'FORM_CHANGE_WITHDRAW', 'FORM_CHANGE_DEPOSIT', 'FORM_CHANGE_TIME_OF_DAY', 'FORM_CHANGE_STATUS', 'FORM_CHANGE_BATTLE_SWITCH_OUT'}
 for sp, (c, r, ft) in spec.items():
     for e in re.finditer('\\{\\s*(FORM_CHANGE_\\w+)\\s*,\\s*(SPECIES_\\w+)\\s*(?:,\\s*([^}]*))?\\}', tabs.get(ft, '')):
+        method, target = e.group(1), e.group(2)
+        params = [x.strip() for x in (e.group(3) or '').split(',') if x.strip()]
         it = re.search('ITEM_\\w+', e.group(3) or '')
-        if it and 'MEGA' in e.group(1):
-            if sp == e.group(2):
+        item = canon(it.group(0)) if it else None
+        if method not in _REVERT_METHODS and target in names:
+            key = (target, method, item, tuple(params))
+            if key not in _seen_form_changes:
+                _seen_form_changes.add(key)
+                form_changes[target].append({'from': sp, 'method': method, 'item': item, 'params': params})
+        if it and 'MEGA' in method:
+            if sp == target:
                 self_links += 1
             else:
-                raw_mega.add((sp, e.group(2), canon(it.group(0))))
+                raw_mega.add((sp, target, item))
         elif it:
-            other_form[e.group(1)] += 1
+            other_form[method] += 1
 forms_of = {t for _, t, _ in raw_mega}
 mega = [{'base': b_, 'form': t, 'item': i} for b_, t, i in sorted(raw_mega) if b_ not in forms_of]
 pc = txt(UP / 'src/pokemon.c')
@@ -608,6 +625,7 @@ for k in sorted(universe, key=lambda x: defn[x]['n']):
 (site / 'items.json').write_text(json.dumps(rows, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
 (site / 'shops.json').write_text(json.dumps({'regions': ['Hoenn', 'Kanto', 'Sevii Islands', 'Johto', 'Sinnoh'], 'shops': shop_list}, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
 (site / 'mega.json').write_text(json.dumps({'unlock': ring_text, 'links': mega}, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
+(site / 'form_changes.json').write_text(json.dumps(dict(sorted(form_changes.items())), ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
 held_sp = collections.defaultdict(list)
 for k_, hs_ in held.items():
     for h_ in hs_:
@@ -672,6 +690,9 @@ need(rows and len(iks) == len(rows), 'the item directory is empty or repeats an 
 need(all((r_['n'] and r_['c'] in CATS_OK for r_ in rows)), 'an item has no name or an unknown category')
 need(not any((re.match('(TM|HM)[0-9]', r_['n']) for r_ in rows)), 'a TM or HM is in the item directory')
 need(not any((re.search(RAWID, r_['n'] + ' ' + r_['d']) for r_ in rows)), 'an item name or description contains an internal identifier')
+need(not any(('{' in r_['n'] + r_['d'] or '}' in r_['n'] + r_['d'] for r_ in rows)), 'an item name or description contains an unresolved text placeholder')
+need(any((c['item'] == 'ITEM_FLAME_PLATE' for c in form_changes.get('SPECIES_ARCEUS_FIRE', []))), 'Arceus Fire form change does not name the Flame Plate')
+need(any((c['item'] == 'ITEM_ROTOM_CATALOG' for c in form_changes.get('SPECIES_ROTOM_WASH', []))), 'Rotom Wash form change does not name the Rotom Catalog')
 bad_ = collections.Counter()
 for k_, d_ in details.items():
     bad_['zero price'] += (d_['buy'] == 0 and not free_rope(d_['k'])) + (d_['sell'] == 0)

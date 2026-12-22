@@ -230,6 +230,11 @@ locs = {l['id']: l for l in rd(site / 'locations.json')['locations']}
 map_place = rd(site / 'map_index.json')
 places = {p['id']: p for p in rd(site / 'places.json')['places']}
 
+def clean_place_text(x):
+    x = re.sub(r'\bSs\b', 'S.S.', x or '')
+    x = re.sub(r"\b(Steven)s\s+(Room)\b", r"\1's \2", x)
+    return x
+
 def where(mid):
     l = locs.get(mid, {})
     slug = map_place.get(mid)
@@ -249,9 +254,9 @@ def where(mid):
     rest = words[k_:] if base and acc == bkey else words if not base else []
     fixed = []
     for i, w in enumerate(rest):
-        w = w.capitalize()
+        w = 'S.S.' if w == 'SS' else w.capitalize()
         w = re.sub('^([A-Za-z]+?)(\\d+)$', '\\1 \\2', w)
-        if i + 1 < len(rest) and rest[i + 1] in ('HOUSE', 'HOME') and (len(w) > 3) and w.endswith('s'):
+        if i + 1 < len(rest) and rest[i + 1] in ('HOUSE', 'HOME', 'ROOM', 'OFFICE') and (len(w) > 3) and w.endswith('s'):
             w = w[:-1] + "'s"
         fixed.append(w)
     rest_txt = ' '.join(fixed)
@@ -266,7 +271,7 @@ def where(mid):
         name, sub = (rest_txt if re.match('Route\\s*\\d+', base) else re.sub('\\s+(City|Town)$', '', base) + ' ' + rest_txt, ' '.join(floors))
     else:
         name, sub = (base, ' '.join([rest_txt] + floors))
-    return {'region': region or 'Other', 'place': name.strip(), 'sub': sub.strip(), 'link': slug}
+    return {'region': region or 'Other', 'place': clean_place_text(name.strip()), 'sub': clean_place_text(sub.strip()), 'link': slug}
 map_id = {dn: mj.get('id') for dn, mj in maps.items()}
 recs, unclassified, unreachable, ambiguous = ([], [], [], [])
 for dn, mj in maps.items():

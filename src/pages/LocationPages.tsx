@@ -29,7 +29,7 @@ return inRegion.filter((p) => (!cat || (p.cat ?? 'Other') === cat) && (!needle |
 const count = (r: string) => data.places.filter((p) => p.region === r).length;
 return (
 <>
-<p className="note">Showing locations with wild Pokémon. Floors, rooms and connected areas are grouped under one name, and the Sevii Islands are listed separately from Kanto.</p>
+<p className="note">Showing locations with wild Pokémon or a legendary/static encounter. Floors, rooms and connected areas are grouped under one name, and the Sevii Islands are listed separately from Kanto.</p>
 <div className="tabs" role="tablist">
 {data.regions.map((t) => (
 <button key={t} type="button" role="tab" aria-selected={t === region} className={t === region ? 'on' : ''} onClick={() => { setRegion(t); setCat(''); setLimit(120); }}>
@@ -41,13 +41,13 @@ return (
 <Field label="Search" value={q} onChange={(v) => { setQ(v); setLimit(120); }} placeholder="Location name" />
 <Sel label="Area type" value={cat} onChange={(v) => { setCat(v); setLimit(120); }} options={cats.map((c): [string, string] => [c, c])} all="All types" />
 </div>
-<p role="status">{list.length} locations with wild Pokémon</p>
+<p role="status">{list.length} locations</p>
 <div className="grid places">
 {list.slice(0, limit).map((p) => (
 <a key={p.id} className="card cardlink" href={'#/locations/' + p.id}>
 <strong>{p.n}</strong>
 <span className="muted">
-{p.sp} {p.sp === 1 ? 'Pokémon' : 'Pokémon'}
+{p.sp ? p.sp + ' Pokémon' : 'Special encounter'}
 {p.cat ? ' · ' + p.cat : ''}
 </span>
 </a>
@@ -70,7 +70,7 @@ return (
 </h3>
 <p className="muted">Encounter rate: {t.rate ?? 'n/a'} (the table&apos;s raw game value, not a percentage). Chances apply once an encounter has started.</p>
 <div className="table-wrap">
-<table>
+<table className="data-table location-table">
 <thead>
 <tr>
 <th scope="col">Pokémon</th>
@@ -121,7 +121,7 @@ useEffect(() => {
 if (isMap && idx.status === 'ready' && idx.data[id]) window.location.replace('#/locations/' + idx.data[id]);
 }, [isMap, idx, id]);
 if (isMap) {
-if (idx.status === 'ready' && !idx.data[id]) return <section><Crumbs items={[['Home', '#/'], ['Locations', '#/locations']]} /><p>This area has no wild Pokémon, so it is not listed.</p></section>;
+if (idx.status === 'ready' && !idx.data[id]) return <section><Crumbs items={[['Home', '#/'], ['Locations', '#/locations']]} /><p>This area has no wild Pokémon or special encounter listed.</p></section>;
 return <p role="status">Loading…</p>;
 }
 return (
@@ -139,6 +139,7 @@ return (
 </p>
 <div className="card">
 <h2>Pokémon found here ({p.summary.length})</h2>
+{p.summary.length === 0 ? <p className="muted">{p.note ?? 'No wild Pokémon are listed here.'}</p> : null}
 <ul className="chips">
 {p.summary.map((s) => (
 <li key={s.k}>
@@ -148,7 +149,7 @@ return (
 ))}
 </ul>
 </div>
-<p className="muted">Chances and levels are listed per encounter table. Chances from different tables are not combined.</p>
+{p.areas.length > 0 && <p className="muted">Chances and levels are listed per encounter table. Chances from different tables are not combined.</p>}
 {p.areas.map((a, i) => (
 <Area key={i} a={a} names={nm} others={p.areas.length > 1} />
 ))}

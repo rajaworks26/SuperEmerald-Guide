@@ -293,6 +293,55 @@ wr(site / 'places.json', {'regions': order, 'places': places})
 wr(site / 'map_index.json', {k: v['place'] for k, v in map_index.items()})
 hidden = set(main_of)
 rows_by = {r['k']: r for r in index}
+
+REGION_SYNONYMS = {'Alolan': 'Alola', 'Galarian': 'Galar', 'Hisuian': 'Hisui', 'Paldean': 'Paldea'}
+
+def form_aliases(base_name, label, display_name, key):
+    aliases = []
+    def add(x):
+        x = re.sub(r'\s+', ' ', str(x or '')).strip()
+        if x and x.lower() not in {a.lower() for a in aliases}:
+            aliases.append(x)
+    add(display_name)
+    add(re.sub(r'[()]', ' ', display_name))
+    if label and label != 'Regular':
+        add(label + ' ' + base_name)
+        add(base_name + ' ' + label)
+        add(base_name + ' (' + label + ' Form)')
+        add(label + ' form ' + base_name)
+        syn = REGION_SYNONYMS.get(label)
+        if syn:
+            add(syn + ' ' + base_name)
+            add(base_name + ' ' + syn)
+            add(syn + ' form ' + base_name)
+    add(key.replace('SPECIES_', '').replace('_', ' ').title())
+    return aliases
+
+def form_meta(x, base_key, include_evo=False):
+    d = details[x]
+    row = rows_by.get(x, {})
+    label = form_label(x, d) or ('Regular' if x == base_key else 'Alternate form')
+    meta = {
+        'k': x,
+        'label': label,
+        'dn': dn[x],
+        'note': d.get('form_note'),
+        'form': d.get('form'),
+        't': d.get('t') or [],
+        'bst': d.get('bst') or 0,
+        'ab': row.get('ab') or [a['k'] for a in d.get('abilities', []) if not a.get('hidden')],
+        'ha': row.get('ha') or [a['k'] for a in d.get('abilities', []) if a.get('hidden')],
+        'r': row.get('r') or sorted({e.get('region') for e in d.get('enc', []) if e.get('region')}),
+        'a': row.get('a') or d.get('acq') or [],
+        'e': row.get('e') if row.get('e') is not None else len(d.get('enc', [])),
+        'places': len({e.get('grp') or e.get('place') for e in d.get('enc', []) if e.get('grp') or e.get('place')}),
+        'aliases': form_aliases(details[base_key]['n'], label, dn[x], x),
+    }
+    if include_evo:
+        meta['evo_from'] = d.get('evo_from') or []
+        meta['evo_to'] = d.get('evo_to') or []
+    return meta
+
 listing, all_forms, dup_labels = ([], collections.Counter(), [])
 for r in index:
     k = r['k']
@@ -302,7 +351,7 @@ for r in index:
     if k in main_of:
         d['base'] = main_of[k]
     if k in members:
-        d['forms'] = [{'k': x, 'label': form_label(x, details[x]) or ('Regular' if x == k else 'Alternate form'), 'dn': dn[x], 'note': details[x]['form_note']} for x in members[k]]
+        d['forms'] = [form_meta(x, k, include_evo=True) for x in members[k]]
         lbls = [f['label'] for f in d['forms']]
         if len(set(lbls)) != len(lbls):
             dup_labels.append(k)
@@ -319,8 +368,7 @@ for r in index:
     r['dn'], r['g'], r['f'] = (d['n'], d['g'], d['form'])
     r['xt'] = sorted({t for f in fx for t in f['t']} - set(r['t']))
     r['fm'] = [dn[x] for x in members[k] if x != k]
-    r['r'] = sorted({reg for x in members[k] for reg in rows_by[x]['r']})
-    r['a'] = list(dict.fromkeys((a2 for f in fx for a2 in f['acq'] if a2 != 'battle_transformation' or f is d)))
+    r['forms'] = [form_meta(x, k) for x in members[k]]
     listing.append(r)
 listing.sort(key=lambda r: (r['num'] or 99999, r['k']))
 wr(site / 'species_index.json', listing)

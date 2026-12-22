@@ -55,3 +55,28 @@ details { margin:12px 0; }
 .area { margin-top:24px; }
 .area h2 { border-bottom:2px solid var(--accent); padding-bottom:4px; }
 @media (max-width:600px) { header { padding:10px 12px; } nav[aria-label='Sections'] { gap:6px; padding:8px 12px; } nav[aria-label='Sections'] a { padding:5px 8px; font-size:.9rem; } .count { font-size:1.3rem; } .facts { grid-template-columns:1fr; } .filters input, .filters select { min-width:130px; } main { padding:12px; } th, td { padding:4px 6px; } }
+.table-wrap { max-width:100%; -webkit-overflow-scrolling:touch; }
+.data-table { min-width:640px; }
+.encounter-table, .tm-table, .items-table, .shops-table { min-width:720px; }
+th, td { overflow-wrap:break-word; }
+.form-grid { align-items:stretch; }
+.form-card { margin:0; display:flex; flex-direction:column; }
+.form-card.selected { outline:2px solid var(--accent); outline-offset:2px; }
+.form-card h3 { margin-top:0; }
+.form-card ul { padding-left:18px; }
+.form-card button { margin-top:auto; align-self:flex-start; }
+@media (max-width:600px) {
+  .data-table { min-width:560px; }
+  .pokedex-table { min-width:0; }
+  .pokedex-table th:nth-child(4), .pokedex-table td:nth-child(4),
+  .pokedex-table th:nth-child(6), .pokedex-table td:nth-child(6) { display:none; }
+  .moves-table { min-width:0; }
+  .moves-table th:nth-child(6), .moves-table td:nth-child(6),
+  .moves-table th:nth-child(7), .moves-table td:nth-child(7) { display:none; }
+  .abilities-table { min-width:0; }
+  .abilities-table th:nth-child(3), .abilities-table td:nth-child(3),
+  .abilities-table th:nth-child(4), .abilities-table td:nth-child(4) { display:none; }
+  .stats { min-width:0; width:100%; }
+  .filters label { flex:1 1 140px; }
+  .filters input, .filters select { width:100%; box-sizing:border-box; }
+}

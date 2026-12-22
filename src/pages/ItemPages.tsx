@@ -49,7 +49,7 @@ return (
 {f.cat === 'Mega Stones' && mega.status === 'ready' && mega.data.unlock && <p className="note">{mega.data.unlock}.</p>}
 <p role="status">{list.length} items</p>
 <div className="table-wrap">
-<table>
+<table className="data-table items-table">
 <thead>
 <tr>
 <th scope="col">Item</th>

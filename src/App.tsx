@@ -16,6 +16,7 @@ const SECTIONS: Array<{ label: string; path: string }> = [
 { label: 'Pokédex', path: 'pokedex' },
 { label: 'Locations', path: 'locations' },
 { label: 'Moves', path: 'moves' },
+{ label: 'Abilities', path: 'abilities' },
 { label: 'Items', path: 'items' },
 { label: 'TMs and HMs', path: 'tms-and-hms' },
 { label: 'Legendaries', path: 'legendaries' },
@@ -51,7 +52,7 @@ window.scrollTo(0, 0);
 }, [pathPart]);
 
 let content;
-if (section === 'pokedex') content = detail ? <PokemonPage key={detail} k={detail} /> : <PokedexPage key={route} query={query} />;
+if (section === 'pokedex') content = detail ? <PokemonPage key={detail + ':' + (query.get('form') ?? '')} k={detail} query={query} /> : <PokedexPage key={route} query={query} />;
 else if (section === 'locations') content = detail ? (
 <>
 <LocationPage key={detail} id={detail} />

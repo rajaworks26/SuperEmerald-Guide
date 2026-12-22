@@ -280,12 +280,67 @@ need(tabs['roaming'] == 6, 'roaming records shown: %d' % tabs['roaming'])
 for k in ('Lugia', 'Ho-Oh', 'Mew', 'Mewtwo', 'Rayquaza', 'Deoxys', 'Jirachi', 'Latias', 'Latios', 'Solgaleo', 'Lunala', 'Kubfu', 'Regice', 'Regieleki', 'Regidrago', 'Regigigas', 'Raikou', 'Entei', 'Mesprit', 'Cresselia'):
     need(any(re.sub(r'\s*\(.*?\)', '', r['name']) == k for r in out), 'required record missing: ' + k)
 
+
+# Give every non-roaming encounter a location page, including places with no wild tables.
+places_file = rd(site / 'places.json')
+place_rows = places_file['places']
+place_by_id = {p['id']: p for p in place_rows}
+
+def special_parent(place, sub):
+    place, sub = place.strip(), sub.strip()
+    m = re.match(r'^(.+?)\s+(B?\d+F|lower chamber|upper chamber|inner chamber|summit|forest)$', place, re.I)
+    if m:
+        return m.group(1), ', '.join([x for x in [m.group(2), sub] if x])
+    return place, sub
+
+def find_existing_place(region, name):
+    ids = place_idx.get((region, pnorm(name)), [])
+    return ids[0] if len(ids) == 1 else None
+
+special_places = []
+for r in shown:
+    if r['tab'] == 'roaming' or r['link']:
+        continue
+    parent, sub = special_parent(r['place'], r['sub'])
+    existing = None
+    if parent == 'Route 28':
+        ids = [pid for (reg, nm), vals in place_idx.items() if nm == pnorm(parent) for pid in vals]
+        existing = ids[0] if len(ids) == 1 else None
+    elif parent == 'Indigo Plateau Victory Road':
+        existing = find_existing_place('Kanto', 'Victory Road')
+        parent, sub = 'Victory Road', ', '.join([x for x in ['Indigo Plateau', sub] if x])
+    if existing:
+        r['place'], r['sub'], r['link'], r['link_how'], r['link_why'] = parent, sub, existing, 'parent', None
+        continue
+    slug = re.sub('[^a-z0-9]+', '-', (r['region'] + ' ' + parent).lower()).strip('-')
+    base_slug, i = slug, 2
+    while slug in place_by_id and (place_by_id[slug].get('region') != r['region'] or pnorm(place_by_id[slug].get('n') or '') != pnorm(parent)):
+        slug, i = base_slug + '-' + str(i), i + 1
+    if slug not in place_by_id:
+        row = {'id': slug, 'n': parent, 'region': r['region'], 'cat': 'Special encounter', 'sp': 0, 'areas': 0}
+        place_rows.append(row)
+        place_by_id[slug] = row
+        T.places[slug] = row
+        place_idx[(r['region'], pnorm(parent))].append(slug)
+        special_places.append(row)
+        (site / 'places').mkdir(parents=True, exist_ok=True)
+        (site / 'places' / (slug + '.json')).write_text(json.dumps({'id': slug, 'n': parent, 'region': r['region'], 'cat': 'Special encounter', 'summary': [], 'areas': [], 'note': 'No wild Pokémon are listed here. This page is included for its legendary or static encounter.'}, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
+    r['place'], r['sub'], r['link'], r['link_how'], r['link_why'] = parent, sub, slug, 'special', None
+if special_places:
+    order = places_file.get('regions') or REGIONS
+    place_rows.sort(key=lambda p: (order.index(p['region']) if p['region'] in order else 99, p['n']))
+    places_file['places'] = place_rows
+    (site / 'places.json').write_text(json.dumps(places_file, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
+    notes['special encounter location pages created'].extend('%s (%s)' % (p['n'], p['region']) for p in special_places)
+
+
 for r in shown:
     if r['link']:
         need(r['link'] in T.places, 'broken location link: %s -> %s' % (r['name'], r['link']))
         pr_ = T.places.get(r['link'], {})
         if pr_.get('region') != r['sec']:
             notes['linked place in a different region'].append('%s: %s is in %s' % (r['name'], pr_.get('n'), pr_.get('region')))
+need(all((r['link'] for r in shown if r['tab'] != 'roaming')), 'a non-roaming encounter has no location link')
 seen_dup = collections.Counter((r['species'], r['sec'], r['place'], r['sub'], r['level'], r['req']['text']) for r in shown)
 for k_, c_ in seen_dup.items():
     need(c_ == 1, 'duplicate displayed encounter: %s' % (k_,))
@@ -333,7 +388,7 @@ L = ['# Legendary and Static Encounters Report', '', '## Source', '- Creator doc
      '- Respawn: SE_LetLastTalkedLegendReturn %s; records sharing a flag with it: %s; none shown until verified' % ('found' if respawn else 'not found', [r['name'] for r in out if r['respawn']['shared_flags']]),
      '- Iceberg Ruins map mentions Regice: %s (no Iceberg Ruins record is included)' % iceberg_regice,
      '- Older shared scripts for Regieleki, Regidrago and Regigigas (label, species, level, other references): %s' % json.dumps(obsolete)]
-L += ['', '## Location links', '- Displayed encounters linked to a location page: before %d, after %d of %d (map-derived: %d, document name: %d, parent location: %d)' % (before_n, after_n, len(shown), sum(r['link_how'] == 'map' for r in shown), sum(r['link_how'] == 'name' for r in shown), sum(r['link_how'] == 'parent' for r in shown)),
+L += ['', '## Location links', '- Displayed encounters linked to a location page: before %d, after %d of %d (map-derived: %d, document name: %d, parent location: %d)' % (before_n, after_n, len(shown), sum(r['link_how'] == 'map' for r in shown), sum(r['link_how'] == 'name' for r in shown), sum(r['link_how'] == 'parent' for r in shown) + sum(r['link_how'] == 'special' for r in shown)),
       '- Route 224 page lists: %s' % route224, '- Unresolved (%d):' % len(unres)] + ['  - ' + u for u in unres]
 L += ['', '## Pokedex acquisition labels', '- Pokedex entries: %d; with a documented acquisition before the encounter list: %d; after: %d' % (len(idx_rows), doc_before, doc_after), '- Entries still without any documented acquisition: before %d, after %d' % (len(idx_rows) - doc_before, len(idx_rows) - doc_after), '- Entries newly marked as legendary or static (%d): %s' % (len(newly), ', '.join(newly))]
 for k, v in sorted(notes.items()):

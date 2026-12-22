@@ -51,7 +51,7 @@ return (
 </div>
 <p role="status">{list.length} moves</p>
 <div className="table-wrap">
-<table>
+<table className="data-table moves-table">
 <thead>
 <tr>
 <th scope="col">Move</th>
@@ -123,7 +123,7 @@ return (
 <p className="muted">No Pokémon learn this move by level-up.</p>
 ) : (
 <div className="table-wrap">
-<table>
+<table className="data-table learners-table">
 <thead>
 <tr>
 <th scope="col">Pokémon</th>
@@ -199,7 +199,7 @@ return (
 </div>
 <p role="status">{list.length} abilities</p>
 <div className="table-wrap">
-<table>
+<table className="data-table abilities-table">
 <thead>
 <tr>
 <th scope="col">Ability</th>

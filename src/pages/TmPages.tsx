@@ -108,7 +108,7 @@ return (
 <Sel label="Region" value={f.region} onChange={(v) => change({ region: v })} options={regions.map((r): [string, string] => [r, r])} all="Any region" />
 </div>
 <div className="table-wrap">
-<table>
+<table className="data-table tm-table">
 <thead>
 <tr>
 <th scope="col">No.</th>
