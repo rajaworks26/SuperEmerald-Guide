@@ -135,6 +135,21 @@ for sp, (c, r, ft) in spec.items():
                 raw_mega.add((sp, target, item))
         elif it:
             other_form[method] += 1
+
+# Some species use macros for their species_info entries (Arceus and Silvally),
+# so their formChangeTable is not reachable through the spec map above. Parse
+# every enabled form-change table as well; deduplication keeps one copy.
+for _table_name, _table_body in tabs.items():
+    for e in re.finditer('\\{\\s*(FORM_CHANGE_\\w+)\\s*,\\s*(SPECIES_\\w+)\\s*(?:,\\s*([^}]*))?\\}', _table_body):
+        method, target = e.group(1), e.group(2)
+        params = [x.strip() for x in (e.group(3) or '').split(',') if x.strip()]
+        it = re.search('ITEM_\\w+', e.group(3) or '')
+        item = canon(it.group(0)) if it else None
+        if method not in _REVERT_METHODS and target in names:
+            key = (target, method, item, tuple(params))
+            if key not in _seen_form_changes:
+                _seen_form_changes.add(key)
+                form_changes[target].append({'from': target, 'method': method, 'item': item, 'params': params})
 forms_of = {t for _, t, _ in raw_mega}
 mega = [{'base': b_, 'form': t, 'item': i} for b_, t, i in sorted(raw_mega) if b_ not in forms_of]
 pc = txt(UP / 'src/pokemon.c')
